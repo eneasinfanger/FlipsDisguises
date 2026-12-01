@@ -1,6 +1,7 @@
 package ch.eneas.flipsdisguises.disguise.adapter.packet;
 
 import ch.eneas.PluginMain;
+import ch.eneas.flipsdisguises.disguise.adapter.packet.DisguiseRegistry.PlayerModel;
 import ch.eneas.flipsdisguises.plugin.SyncTaskRunner;
 import ch.eneas.flips.loader.api.Inject;
 import ch.eneas.flips.loader.api.Injectable;
@@ -120,35 +121,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     private final PluginMain plugin;
     private final SyncTaskRunner syncTasks;
-    private final Map<UUID, EntityType> mobTypeByEntityUuid = new ConcurrentHashMap<>();
-    private final Map<UUID, MobDisguiseOptions> mobOptionsByEntityUuid = new ConcurrentHashMap<>();
-    private final Map<Integer, UUID> disguisedEntityIds = new ConcurrentHashMap<>();
-    /**
-     * Entities shown as a player model. These are also in {@link #mobTypeByEntityUuid} with the type
-     * {@link EntityType#PLAYER}. The player-info profile uses the entity's own UUID, which is what ties the spawned
-     * player entity to its skin on the client.
-     */
-    private final Map<UUID, PlayerModel> playerModelByEntityUuid = new ConcurrentHashMap<>();
-    /**
-     * Appearance options of real players wearing a skin disguise, and the entity id they currently have, so server
-     * metadata updates for them can be patched in flight without turning them into a rewritten entity.
-     */
-    private final Map<UUID, PlayerDisguiseOptions> appearanceByPlayerUuid = new ConcurrentHashMap<>();
-    private final Map<Integer, UUID> appearanceEntityIds = new ConcurrentHashMap<>();
-    /** Player-disguise name spoofing for player-info packets (tab list + overhead nameplate). */
-    private final Map<UUID, String> spoofedNameByPlayerUuid = new ConcurrentHashMap<>();
-    /**
-     * Client-side-only decoy mob per disguised player so the subject sees their own disguise in third person.
-     * The decoy is never sent to other viewers and never registered in {@link #disguisedEntityIds}, so
-     * behaviour for everyone else is unchanged. Ids are chosen far above the server's entity id counter.
-     */
-    private final Map<UUID, Integer> decoyIdBySubjectUuid = new ConcurrentHashMap<>();
-    private final Map<UUID, UUID> decoyUuidBySubjectUuid = new ConcurrentHashMap<>();
-    /**
-     * Last-known PE items per equipment slot. Outgoing {@code ENTITY_EQUIPMENT} is often a delta; merging it fixes
-     * wrong hands (stale Bukkit snapshots) and matches the server's authoritative item stacks.
-     */
-    private final Map<UUID, EnumMap<EquipmentSlot, ItemStack>> equipmentPeByEntityUuid = new ConcurrentHashMap<>();
+    private final DisguiseRegistry registry;
 
     private static final List<EquipmentSlot> EQUIPMENT_WRITE_ORDER = List.of(
         EquipmentSlot.MAIN_HAND,
@@ -251,9 +224,10 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     @Inject
-    public PacketMobDisguisePort(PluginMain plugin, SyncTaskRunner syncTasks) {
+    public PacketMobDisguisePort(PluginMain plugin, SyncTaskRunner syncTasks, DisguiseRegistry registry) {
         this.plugin = plugin;
         this.syncTasks = syncTasks;
+        this.registry = registry;
     }
 
     public void registerPacketListener() {
@@ -309,20 +283,20 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     @Override
     public boolean isMobDisguised(UUID entityUuid) {
-        return mobTypeByEntityUuid.containsKey(entityUuid);
+        return registry.isDisguised(entityUuid);
     }
 
     @Override
     public Optional<StoredDisguise> mobDisguiseOf(UUID entityUuid) {
-        EntityType type = mobTypeByEntityUuid.get(entityUuid);
+        EntityType type = registry.typeOf(entityUuid);
         if (type == null) {
             return Optional.empty();
         }
-        PlayerModel model = playerModelByEntityUuid.get(entityUuid);
+        PlayerModel model = registry.modelOf(entityUuid);
         if (model != null) {
             return Optional.of(StoredDisguise.player(model.skin(), model.shownName(), model.options(), null));
         }
-        return Optional.of(StoredDisguise.mob(type, mobOptionsByEntityUuid.get(entityUuid), null));
+        return Optional.of(StoredDisguise.mob(type, registry.optionsOf(entityUuid), null));
     }
 
     @Override
@@ -332,10 +306,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         }
         UUID sid = subject.getUniqueId();
         PlayerDisguiseOptions opts = options == null ? PlayerDisguiseOptions.DEFAULT : options;
-        playerModelByEntityUuid.put(sid, new PlayerModel(skin, shownName, opts, profileNameOf(shownName, opts)));
+        registry.put(sid, EntityType.PLAYER, MobDisguiseOptions.DEFAULT, new PlayerModel(skin, shownName, opts, profileNameOf(shownName, opts)));
         // PLAYER as the disguise type routes every spawn/metadata rewrite below through the player-model branches.
-        mobTypeByEntityUuid.put(sid, EntityType.PLAYER);
-        mobOptionsByEntityUuid.put(sid, MobDisguiseOptions.DEFAULT);
         syncEntityId(subject);
         refreshEquipmentPeFromBukkit(subject);
         refreshEntityTrackers(subject);
@@ -344,12 +316,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     @Override
     public void attach(LivingEntity subject, EntityType type, MobDisguiseOptions options) {
         UUID sid = subject.getUniqueId();
-        PlayerModel replacedModel = playerModelByEntityUuid.remove(sid);
+        DisguiseRegistry.DisguiseState previous = registry.put(sid, type, options, null);
+        PlayerModel replacedModel = previous == null ? null : previous.model();
         if (replacedModel != null) {
             syncTasks.runLater(() -> removePlayerModelFromClients(sid, replacedModel), 5L);
         }
-        mobTypeByEntityUuid.put(sid, type);
-        mobOptionsByEntityUuid.put(sid, options == null ? MobDisguiseOptions.DEFAULT : options);
         syncEntityId(subject);
         if (plugin.getServer().isPrimaryThread()) {
             refreshEquipmentPeFromBukkit(subject);
@@ -366,11 +337,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     public void detach(LivingEntity subject) {
         destroySelfDecoy(subject.getUniqueId());
         UUID sid = subject.getUniqueId();
-        mobTypeByEntityUuid.remove(sid);
-        mobOptionsByEntityUuid.remove(sid);
-        equipmentPeByEntityUuid.remove(sid);
-        disguisedEntityIds.entrySet().removeIf(e -> e.getValue().equals(sid));
-        PlayerModel model = playerModelByEntityUuid.remove(sid);
+        DisguiseRegistry.DisguiseState removed = registry.remove(sid);
+        PlayerModel model = removed == null ? null : removed.model();
         refreshEntityTrackers(subject);
         if (model != null) {
             // Only after the tracker refresh has destroyed the client entity: dropping the profile earlier would
@@ -383,24 +351,17 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     public void detachDecoyOnly(LivingEntity subject) {
         destroySelfDecoy(subject.getUniqueId());
         UUID sid = subject.getUniqueId();
-        playerModelByEntityUuid.remove(sid);
-        mobTypeByEntityUuid.remove(sid);
-        mobOptionsByEntityUuid.remove(sid);
-        equipmentPeByEntityUuid.remove(sid);
-        disguisedEntityIds.entrySet().removeIf(e -> e.getValue().equals(sid));
+        registry.remove(sid);
     }
 
     @Override
     public void detachDisconnected(UUID entityUuid) {
         destroySelfDecoy(entityUuid);
-        PlayerModel model = playerModelByEntityUuid.remove(entityUuid);
+        DisguiseRegistry.DisguiseState removed = registry.remove(entityUuid);
+        PlayerModel model = removed == null ? null : removed.model();
         if (model != null) {
             removePlayerModelFromClients(entityUuid, model);
         }
-        mobTypeByEntityUuid.remove(entityUuid);
-        mobOptionsByEntityUuid.remove(entityUuid);
-        equipmentPeByEntityUuid.remove(entityUuid);
-        disguisedEntityIds.entrySet().removeIf(e -> e.getValue().equals(entityUuid));
     }
 
     @Override
@@ -411,7 +372,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             }
             List<Player> toRefresh = new ArrayList<>();
             for (Player disguised : plugin.getServer().getOnlinePlayers()) {
-                if (!mobTypeByEntityUuid.containsKey(disguised.getUniqueId())) {
+                if (!registry.isDisguised(disguised.getUniqueId())) {
                     continue;
                 }
                 if (disguised.getUniqueId().equals(observer.getUniqueId())) {
@@ -433,14 +394,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                     if (!disguised.isValid()) {
                         continue;
                     }
-                    EntityType bukkitMob = mobTypeByEntityUuid.get(disguised.getUniqueId());
+                    EntityType bukkitMob = registry.typeOf(disguised.getUniqueId());
                     if (bukkitMob == null) {
                         continue;
                     }
-                    MobDisguiseOptions opts = mobOptionsByEntityUuid.getOrDefault(
-                        disguised.getUniqueId(),
-                        MobDisguiseOptions.DEFAULT
-                    );
+                    MobDisguiseOptions opts = registry.optionsOf(disguised.getUniqueId());
                     sendExplicitMobDisguiseSpawn(observer, disguised, disguised.getEntityId(), bukkitMob, opts);
                 }
             }, 2L);
@@ -449,16 +407,12 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     @Override
     public void setSpoofedPlayerName(UUID playerUuid, String spoofedName) {
-        if (spoofedName == null || spoofedName.isBlank()) {
-            spoofedNameByPlayerUuid.remove(playerUuid);
-        } else {
-            spoofedNameByPlayerUuid.put(playerUuid, spoofedName);
-        }
+        registry.setSpoofedName(playerUuid, spoofedName);
     }
 
     @Override
     public void clearSpoofedPlayerName(UUID playerUuid) {
-        spoofedNameByPlayerUuid.remove(playerUuid);
+        registry.setSpoofedName(playerUuid, null);
     }
 
     @Override
@@ -468,8 +422,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         if (options == null) {
             return;
         }
-        appearanceByPlayerUuid.put(id, options);
-        appearanceEntityIds.put(player.getEntityId(), id);
+        registry.putAppearance(id, player.getEntityId(), options);
         for (Player observer : player.getWorld().getPlayers()) {
             if (!observer.getUniqueId().equals(id)) {
                 sendPlayerAppearance(player, observer);
@@ -479,8 +432,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     @Override
     public void clearPlayerAppearance(UUID playerUuid) {
-        PlayerDisguiseOptions old = appearanceByPlayerUuid.remove(playerUuid);
-        appearanceEntityIds.values().removeIf(playerUuid::equals);
+        PlayerDisguiseOptions old = registry.removeAppearance(playerUuid);
         if (old != null && !old.isNametagVisible()) {
             WrapperPlayServerTeams remove = new WrapperPlayServerTeams(
                 appearanceTeam(playerUuid), WrapperPlayServerTeams.TeamMode.REMOVE, Optional.empty(), List.of()
@@ -494,11 +446,10 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     /** Re-keys the appearance of a respawned player, whose new entity has a new id. */
     private void rekeyPlayerAppearance(Player player) {
         UUID id = player.getUniqueId();
-        if (!appearanceByPlayerUuid.containsKey(id)) {
+        if (!registry.hasAppearance(id)) {
             return;
         }
-        appearanceEntityIds.values().removeIf(id::equals);
-        appearanceEntityIds.put(player.getEntityId(), id);
+        registry.rebindAppearance(id, player.getEntityId());
     }
 
     private static String appearanceTeam(UUID playerUuid) {
@@ -511,13 +462,13 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
      */
     private void sendPlayerAppearance(Player subject, Player observer) {
         UUID id = subject.getUniqueId();
-        PlayerDisguiseOptions options = appearanceByPlayerUuid.get(id);
+        PlayerDisguiseOptions options = registry.appearanceOf(id);
         if (options == null || !subject.isValid() || !observer.isOnline()) {
             return;
         }
         var players = PacketEvents.getAPI().getPlayerManager();
         if (!options.isNametagVisible()) {
-            String spoofed = spoofedNameByPlayerUuid.get(id);
+            String spoofed = registry.spoofedNameOf(id);
             String shownName = spoofed == null ? subject.getName() : spoofed.length() > 16 ? spoofed.substring(0, 16) : spoofed;
             players.sendPacketSilently(observer, new WrapperPlayServerTeams(
                 appearanceTeam(id), WrapperPlayServerTeams.TeamMode.REMOVE, Optional.empty(), List.of()
@@ -560,7 +511,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     /** A viewer that starts tracking a skinned player (join, range, respawn) gets the appearance after the spawn. */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onTrackPlayer(PlayerTrackEntityEvent event) {
-        if (!(event.getEntity() instanceof Player subject) || !appearanceByPlayerUuid.containsKey(subject.getUniqueId())) {
+        if (!(event.getEntity() instanceof Player subject) || !registry.hasAppearance(subject.getUniqueId())) {
             return;
         }
         Player observer = event.getPlayer();
@@ -572,7 +523,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         UUID sid = event.getPlayer().getUniqueId();
         scheduleObserverHeal(sid);
         rekeyPlayerAppearance(event.getPlayer());
-        if (!mobTypeByEntityUuid.containsKey(sid)) {
+        if (!registry.isDisguised(sid)) {
             return;
         }
         // The respawned player is a new entity with a new id. Re-key immediately so spawn packets sent to
@@ -580,7 +531,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         syncEntityId(event.getPlayer());
         syncTasks.runSync(() -> {
             Player p = plugin.getServer().getPlayer(sid);
-            if (p != null && mobTypeByEntityUuid.containsKey(sid)) {
+            if (p != null && registry.isDisguised(sid)) {
                 syncEntityId(p);
                 refreshEquipmentPeFromBukkit(p);
                 refreshEntityTrackers(p);
@@ -619,7 +570,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         }
         // Every disguised entity, players and plain mobs alike: a mob restored on chunk load is disguised while
         // a joining observer's client is still loading, so its re-spawn is the packet most likely to be lost.
-        for (Map.Entry<UUID, EntityType> entry : mobTypeByEntityUuid.entrySet()) {
+        for (Map.Entry<UUID, DisguiseRegistry.DisguiseState> entry : registry.states().entrySet()) {
             UUID sid = entry.getKey();
             if (sid.equals(observerUuid)) {
                 continue;
@@ -635,8 +586,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 observer,
                 disguised,
                 disguised.getEntityId(),
-                entry.getValue(),
-                mobOptionsByEntityUuid.getOrDefault(sid, MobDisguiseOptions.DEFAULT)
+                entry.getValue().type(),
+                registry.optionsOf(sid)
             );
         }
     }
@@ -645,7 +596,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     @EventHandler(priority = EventPriority.MONITOR)
     public void onDeath(PlayerDeathEvent event) {
         Player p = event.getEntity();
-        if (mobTypeByEntityUuid.containsKey(p.getUniqueId())) {
+        if (registry.isDisguised(p.getUniqueId())) {
             destroySelfDecoy(p.getUniqueId());
         }
     }
@@ -662,7 +613,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
         Player p = event.getPlayer();
         scheduleObserverHeal(p.getUniqueId());
-        if (mobTypeByEntityUuid.containsKey(p.getUniqueId())) {
+        if (registry.isDisguised(p.getUniqueId())) {
             syncTasks.runSync(() -> {
                 syncEntityId(p);
                 refreshEquipmentPeFromBukkit(p);
@@ -679,7 +630,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDamageRefreshSoundAnchor(EntityDamageEvent event) {
         Entity entity = event.getEntity();
-        EntityType disguise = mobTypeByEntityUuid.get(entity.getUniqueId());
+        EntityType disguise = registry.typeOf(entity.getUniqueId());
         if (disguise == null) {
             return;
         }
@@ -698,18 +649,18 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
      * {@link #pollEquipment()} covers the same ground.
      */
     private void onEquipmentChanged(LivingEntity le) {
-        if (mobTypeByEntityUuid.containsKey(le.getUniqueId())) {
+        if (registry.isDisguised(le.getUniqueId())) {
             refreshEquipmentPeFromBukkit(le);
         }
     }
 
     /** Fallback for servers without the equipment-changed event: re-reads disguised entities and applies real changes. */
     private void pollEquipment() {
-        for (UUID id : mobTypeByEntityUuid.keySet()) {
+        for (UUID id : registry.states().keySet()) {
             Entity e = plugin.getServer().getEntity(id);
             if (e instanceof LivingEntity le && le.isValid()) {
                 EnumMap<EquipmentSlot, ItemStack> now = readEquipmentPe(le);
-                if (!now.equals(equipmentPeByEntityUuid.get(id))) {
+                if (!now.equals(registry.equipmentOf(id))) {
                     refreshEquipmentPeFromBukkit(le);
                 }
             }
@@ -719,7 +670,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onItemHeld(PlayerItemHeldEvent event) {
         Player p = event.getPlayer();
-        if (mobTypeByEntityUuid.containsKey(p.getUniqueId())) {
+        if (registry.isDisguised(p.getUniqueId())) {
             // The event fires before the held slot changes; read it again next tick.
             syncTasks.runSync(() -> {
                 if (p.isOnline()) {
@@ -750,7 +701,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             return;
         }
         UUID subjectUuid = event.getUser().getUUID();
-        EntityType disguise = mobTypeByEntityUuid.get(subjectUuid);
+        EntityType disguise = registry.typeOf(subjectUuid);
         if (disguise == null) {
             return;
         }
@@ -762,7 +713,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         }
         boolean special = hasSpecialAttackAnimation(disguise);
         boolean attackEffects = special || ATTACK_SOUNDS.containsKey(disguise);
-        Integer decoyId = decoyIdBySubjectUuid.get(subjectUuid);
+        Integer decoyId = decoyIdOf(subjectUuid);
         if (decoyId != null) {
             User user = event.getUser();
             if (special) {
@@ -809,7 +760,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDropItem(PlayerDropItemEvent event) {
         Player subject = event.getPlayer();
-        EntityType disguise = mobTypeByEntityUuid.get(subject.getUniqueId());
+        EntityType disguise = registry.typeOf(subject.getUniqueId());
         AttackSound sound = disguise == null ? null : THROW_SOUNDS.get(disguise);
         if (sound == null) {
             return;
@@ -878,7 +829,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             return;
         }
         UUID subjectUuid = event.getUser().getUUID();
-        Integer decoyId = decoyIdBySubjectUuid.get(subjectUuid);
+        Integer decoyId = decoyIdOf(subjectUuid);
         if (decoyId == null) {
             return;
         }
@@ -906,7 +857,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             return;
         }
         UUID subjectUuid = event.getUser().getUUID();
-        Integer decoyId = decoyIdBySubjectUuid.get(subjectUuid);
+        Integer decoyId = decoyIdOf(subjectUuid);
         if (decoyId == null || flyingOnly) {
             return;
         }
@@ -946,7 +897,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         double z = pos != null ? pos.getZ() : subject.getZ();
         float yv = yaw != null ? yaw : subject.getYaw();
         float pv = pitch != null ? pitch : subject.getPitch();
-        EntityType bukkitMob = mobTypeByEntityUuid.get(subjectUuid);
+        EntityType bukkitMob = registry.typeOf(subjectUuid);
         WrapperPlayServerEntityTeleport teleport = new WrapperPlayServerEntityTeleport(
             decoyId, new Vector3d(x, y, z), yv, pv, onGround
         );
@@ -961,7 +912,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     /**
      * Spawns a client-side-only mob at the subject's position, visible only to the subject, so they see their
-     * own disguise in third person. Never registered in {@link #disguisedEntityIds}; the high random id keeps
+     * own disguise in third person. Never registered in the registry's entity-id map; the high random id keeps
      * it clear of the server's entity id counter.
      */
     private void spawnSelfDecoy(LivingEntity subject) {
@@ -969,11 +920,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             return;
         }
         UUID sid = subject.getUniqueId();
-        EntityType bukkitMob = mobTypeByEntityUuid.get(sid);
+        EntityType bukkitMob = registry.typeOf(sid);
         if (bukkitMob == null) {
             return;
         }
-        MobDisguiseOptions opts = mobOptionsByEntityUuid.getOrDefault(sid, MobDisguiseOptions.DEFAULT);
+        MobDisguiseOptions opts = registry.optionsOf(sid);
         if (Boolean.FALSE.equals(opts.selfDecoy())) {
             // Decoy disabled via option/API: the player just stays invisible to themselves.
             destroySelfDecoy(sid);
@@ -989,11 +940,10 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         do {
             decoyId = 1_500_000_000 + ThreadLocalRandom.current().nextInt(500_000_000);
         } while (decoyId == subject.getEntityId()
-            || disguisedEntityIds.containsKey(decoyId)
-            || decoyIdBySubjectUuid.containsValue(decoyId));
+            || registry.hasEntityId(decoyId)
+            || registry.isDecoyId(decoyId));
         UUID decoyUuid = UUID.randomUUID();
-        decoyIdBySubjectUuid.put(sid, decoyId);
-        decoyUuidBySubjectUuid.put(sid, decoyUuid);
+        registry.putDecoy(sid, new DisguiseRegistry.Decoy(decoyId, decoyUuid));
 
         Vector3d pos = new Vector3d(subject.getX(), subject.getY(), subject.getZ());
         PacketWrapper<?> spawn = buildMobSpawnReplacement(
@@ -1007,7 +957,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         );
         PacketEvents.getAPI().getPlayerManager().sendPacketSilently(player, spawn);
         PacketEvents.getAPI().getPlayerManager().sendPacketSilently(player, metadata);
-        EnumMap<EquipmentSlot, ItemStack> slots = equipmentPeByEntityUuid.get(sid);
+        Map<EquipmentSlot, ItemStack> slots = registry.equipmentOf(sid);
         if (slots != null && !slots.isEmpty()) {
             PacketEvents.getAPI().getPlayerManager().sendPacketSilently(
                 player, new WrapperPlayServerEntityEquipment(decoyId, toOrderedEquipmentList(slots))
@@ -1018,8 +968,9 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     private void destroySelfDecoy(UUID subjectUuid) {
-        Integer decoyId = decoyIdBySubjectUuid.remove(subjectUuid);
-        UUID decoyUuid = decoyUuidBySubjectUuid.remove(subjectUuid);
+        DisguiseRegistry.Decoy decoy = registry.removeDecoy(subjectUuid);
+        Integer decoyId = decoy == null ? null : decoy.entityId();
+        UUID decoyUuid = decoy == null ? null : decoy.uuid();
         if (decoyId == null) {
             return;
         }
@@ -1190,7 +1141,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 }
                 int eid = w.getEntityId();
                 EntityType bukkitMob = bukkitMobType(eid);
-                UUID subjectUuid = disguisedEntityIds.get(eid);
+                UUID subjectUuid = registry.subjectOf(eid);
                 UUID uuid = w.getUUID().orElse(subjectUuid);
                 Vector3d p = w.getPosition();
                 Vector3d pos = new Vector3d(p.getX(), p.getY(), p.getZ());
@@ -1263,8 +1214,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 );
                 return;
             }
-            UUID skinnedPlayer = appearanceEntityIds.get(w.getEntityId());
-            PlayerDisguiseOptions appearance = skinnedPlayer == null ? null : appearanceByPlayerUuid.get(skinnedPlayer);
+            UUID skinnedPlayer = registry.appearanceSubjectOf(w.getEntityId());
+            PlayerDisguiseOptions appearance = skinnedPlayer == null ? null : registry.appearanceOf(skinnedPlayer);
             if (appearance != null && !skinnedPlayer.equals(event.getUser().getUUID())) {
                 List<EntityData<?>> patched = MobDisguiseSyntheticMetadata.patchPlayerMetadata(w.getEntityMetadata(), appearance);
                 if (patched != null) {
@@ -1279,18 +1230,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             if (rewriteIfDisguised(w.getEntityId())) {
                 int eidEq = w.getEntityId();
                 if (isOutgoingToDisguisedSubjectSelf(event, eidEq)) {
-                    UUID selfUuid = disguisedEntityIds.get(eidEq);
-                    EnumMap<EquipmentSlot, ItemStack> selfSlots = equipmentPeByEntityUuid.computeIfAbsent(
-                        selfUuid,
-                        u -> new EnumMap<>(EquipmentSlot.class)
-                    );
-                    for (Equipment e : w.getEquipment()) {
-                        ItemStack it = e.getItem();
-                        selfSlots.put(e.getSlot(), it == null ? ItemStack.EMPTY : it.copy());
-                    }
+                    UUID selfUuid = registry.subjectOf(eidEq);
+                    Map<EquipmentSlot, ItemStack> selfSlots = registry.mergeEquipment(selfUuid, w.getEquipment());
                     // Self equipment is passed through untouched: the client needs its real chestplate to
                     // keep gliding with an elytra (an empty chest slot makes it cancel the glide every tick).
-                    Integer decoyId = decoyIdBySubjectUuid.get(selfUuid);
+                    Integer decoyId = decoyIdOf(selfUuid);
                     Player selfPlayer = event.getPlayer();
                     if (decoyId != null && selfPlayer != null) {
                         PacketEvents.getAPI().getPlayerManager().sendPacketSilently(
@@ -1300,12 +1244,9 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                     }
                     return;
                 }
-                UUID subjectUuid = disguisedEntityIds.get(eidEq);
-                EnumMap<EquipmentSlot, ItemStack> slots = equipmentPeByEntityUuid.computeIfAbsent(
-                    subjectUuid,
-                    u -> new EnumMap<>(EquipmentSlot.class)
-                );
-                if (slots.isEmpty()) {
+                UUID subjectUuid = registry.subjectOf(eidEq);
+                Map<EquipmentSlot, ItemStack> slots = registry.equipmentOf(subjectUuid);
+                if (slots == null || slots.isEmpty()) {
                     syncTasks.runSync(() -> {
                         LivingEntity le = resolveDisguisedLivingOnMain(w.getEntityId());
                         if (le != null && le.isValid()) {
@@ -1314,10 +1255,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                     });
                     return;
                 } else {
-                    for (Equipment e : w.getEquipment()) {
-                        ItemStack it = e.getItem();
-                        slots.put(e.getSlot(), it == null ? ItemStack.EMPTY : it.copy());
-                    }
+                    slots = registry.mergeEquipment(subjectUuid, w.getEquipment());
                     w.setEquipment(toOrderedEquipmentList(slots));
                     event.markForReEncode(true);
                 }
@@ -1387,11 +1325,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     private boolean rewriteIfDisguised(int entityId) {
-        UUID subjectUuid = disguisedEntityIds.get(entityId);
+        UUID subjectUuid = registry.subjectOf(entityId);
         if (subjectUuid == null) {
             return false;
         }
-        return mobTypeByEntityUuid.get(subjectUuid) != null;
+        return registry.typeOf(subjectUuid) != null;
     }
 
     /**
@@ -1400,7 +1338,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
      * connection. Skip all disguised-entity rewrites for packets addressed to the disguised subject themselves.
      */
     private boolean isOutgoingToDisguisedSubjectSelf(PacketSendEvent event, int entityId) {
-        UUID subjectUuid = disguisedEntityIds.get(entityId);
+        UUID subjectUuid = registry.subjectOf(entityId);
         return subjectUuid != null && event.getUser().getUUID().equals(subjectUuid);
     }
 
@@ -1565,7 +1503,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                             changed = true;
                             int eid = w.getEntityId();
                             EntityType bukkitMob = bukkitMobType(eid);
-                            UUID subjectUuid = disguisedEntityIds.get(eid);
+                            UUID subjectUuid = registry.subjectOf(eid);
                             UUID uuid = w.getUUID().orElse(subjectUuid);
                             Vector3d p = w.getPosition();
                             Vector3d pos = new Vector3d(p.getX(), p.getY(), p.getZ());
@@ -1670,15 +1608,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                     int eidEq = w.getEntityId();
                     if (rewriteIfDisguised(eidEq) && isOutgoingToDisguisedSubjectSelf(event, eidEq)) {
                         changed = true;
-                        UUID selfUuid = disguisedEntityIds.get(eidEq);
-                        EnumMap<EquipmentSlot, ItemStack> selfSlots = equipmentPeByEntityUuid.computeIfAbsent(
-                            selfUuid,
-                            u -> new EnumMap<>(EquipmentSlot.class)
-                        );
-                        for (Equipment e : w.getEquipment()) {
-                            ItemStack it = e.getItem();
-                            selfSlots.put(e.getSlot(), it == null ? ItemStack.EMPTY : it.copy());
-                        }
+                        UUID selfUuid = registry.subjectOf(eidEq);
+                        Map<EquipmentSlot, ItemStack> selfSlots = registry.mergeEquipment(selfUuid, w.getEquipment());
                         // Self equipment passes through untouched (the client needs its real elytra to glide).
                         WrapperPlayServerEntityEquipment eqOut = new WrapperPlayServerEntityEquipment(
                             eidEq, w.getEquipment()
@@ -1686,7 +1617,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                         eqOut.setServerVersion(event.getServerVersion());
                         eqOut.setClientVersion(event.getUser().getClientVersion());
                         outPackets.add(eqOut);
-                        Integer decoyId = decoyIdBySubjectUuid.get(selfUuid);
+                        Integer decoyId = decoyIdOf(selfUuid);
                         Player selfPlayer = event.getPlayer();
                         if (decoyId != null && selfPlayer != null) {
                             WrapperPlayServerEntityEquipment decoyEq = new WrapperPlayServerEntityEquipment(
@@ -1698,8 +1629,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                             outPackets.add(decoyEq);
                         }
                     } else if (rewriteIfDisguised(eidEq)) {
-                        UUID subjectUuidEq = disguisedEntityIds.get(eidEq);
-                        EnumMap<EquipmentSlot, ItemStack> slotsEq = equipmentPeByEntityUuid.get(subjectUuidEq);
+                        UUID subjectUuidEq = registry.subjectOf(eidEq);
+                        Map<EquipmentSlot, ItemStack> slotsEq = registry.equipmentOf(subjectUuidEq);
                         if (slotsEq == null || slotsEq.isEmpty()) {
                             MobDisguisePacketTrace.logServerOutbound(
                                 LOG,
@@ -1711,10 +1642,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                             outPackets.add(ByteBufHelper.readSlice(buf, consumed));
                         } else {
                             changed = true;
-                            for (Equipment e : w.getEquipment()) {
-                                ItemStack it = e.getItem();
-                                slotsEq.put(e.getSlot(), it == null ? ItemStack.EMPTY : it.copy());
-                            }
+                            slotsEq = registry.mergeEquipment(subjectUuidEq, w.getEquipment());
                             WrapperPlayServerEntityEquipment eqOut = new WrapperPlayServerEntityEquipment(
                                 eidEq,
                                 toOrderedEquipmentList(slotsEq)
@@ -1824,15 +1752,15 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     private boolean isEnderDragon(int entityId) {
-        UUID sid = disguisedEntityIds.get(entityId);
-        return sid != null && mobTypeByEntityUuid.get(sid) == EntityType.ENDER_DRAGON;
+        UUID sid = registry.subjectOf(entityId);
+        return sid != null && registry.typeOf(sid) == EntityType.ENDER_DRAGON;
     }
 
     private LivingEntity resolveDisguisedLivingOnMain(int entityId) {
         if (!plugin.getServer().isPrimaryThread()) {
             return null;
         }
-        UUID subjectUuid = disguisedEntityIds.get(entityId);
+        UUID subjectUuid = registry.subjectOf(entityId);
         if (subjectUuid == null) {
             return null;
         }
@@ -1849,11 +1777,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         if (!subject.isValid()) {
             return;
         }
-        if (!mobTypeByEntityUuid.containsKey(subject.getUniqueId())) {
+        if (!registry.isDisguised(subject.getUniqueId())) {
             return;
         }
         EnumMap<EquipmentSlot, ItemStack> m = readEquipmentPe(subject);
-        equipmentPeByEntityUuid.put(subject.getUniqueId(), m);
+        registry.setEquipment(subject.getUniqueId(), m);
         syncDecoyEquipment(subject.getUniqueId(), m);
     }
 
@@ -1876,8 +1804,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     /** The decoy only exists client-side, so it gets no vanilla equipment broadcasts and must be updated by hand. */
-    private void syncDecoyEquipment(UUID subjectUuid, EnumMap<EquipmentSlot, ItemStack> slots) {
-        Integer decoyId = decoyIdBySubjectUuid.get(subjectUuid);
+    private void syncDecoyEquipment(UUID subjectUuid, Map<EquipmentSlot, ItemStack> slots) {
+        Integer decoyId = decoyIdOf(subjectUuid);
         if (decoyId == null) {
             return;
         }
@@ -1901,7 +1829,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         return be.getItemInMainHand();
     }
 
-    private static List<Equipment> toOrderedEquipmentList(EnumMap<EquipmentSlot, ItemStack> slots) {
+    private static List<Equipment> toOrderedEquipmentList(Map<EquipmentSlot, ItemStack> slots) {
         List<Equipment> out = new ArrayList<>(EQUIPMENT_WRITE_ORDER.size());
         for (EquipmentSlot s : EQUIPMENT_WRITE_ORDER) {
             ItemStack it = slots.get(s);
@@ -1995,8 +1923,8 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     private EntityType bukkitMobType(int entityId) {
-        UUID subjectUuid = disguisedEntityIds.get(entityId);
-        EntityType bukkit = mobTypeByEntityUuid.get(subjectUuid);
+        UUID subjectUuid = registry.subjectOf(entityId);
+        EntityType bukkit = registry.typeOf(subjectUuid);
         if (bukkit == null) {
             throw new IllegalStateException("No bukkit mob type for entity " + entityId);
         }
@@ -2081,7 +2009,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     private void snapshotSoundAnchors() {
-        if (mobTypeByEntityUuid.isEmpty()) {
+        if (registry.isEmpty()) {
             if (!soundAnchors.isEmpty()) {
                 soundAnchors = Map.of();
             }
@@ -2089,7 +2017,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         }
         Map<UUID, SoundAnchor> previous = soundAnchors;
         Map<UUID, SoundAnchor> next = new HashMap<>();
-        for (Map.Entry<UUID, EntityType> e : mobTypeByEntityUuid.entrySet()) {
+        for (Map.Entry<UUID, DisguiseRegistry.DisguiseState> e : registry.states().entrySet()) {
             Entity entity = plugin.getServer().getEntity(e.getKey());
             if (entity == null || !entity.isValid()) {
                 // Dead entities are invalid, but their death sound may still be encoded after this tick: keep the
@@ -2100,26 +2028,25 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 }
                 continue;
             }
-            next.put(e.getKey(), soundAnchorOf(entity, e.getValue()));
+            next.put(e.getKey(), soundAnchorOf(entity, e.getValue().type()));
         }
         soundAnchors = next;
     }
 
     private MobDisguiseOptions optionsForEntityId(int entityId) {
-        UUID subjectUuid = disguisedEntityIds.get(entityId);
+        UUID subjectUuid = registry.subjectOf(entityId);
         if (subjectUuid == null) {
             return MobDisguiseOptions.DEFAULT;
         }
-        return mobOptionsByEntityUuid.getOrDefault(subjectUuid, MobDisguiseOptions.DEFAULT);
+        return registry.optionsOf(subjectUuid);
     }
 
     private void syncEntityId(LivingEntity entity) {
         UUID sid = entity.getUniqueId();
-        if (!mobTypeByEntityUuid.containsKey(sid)) {
+        if (!registry.isDisguised(sid)) {
             return;
         }
-        disguisedEntityIds.entrySet().removeIf(e -> e.getValue().equals(sid));
-        disguisedEntityIds.put(entity.getEntityId(), sid);
+        registry.bindEntityId(sid, entity.getEntityId());
     }
 
     private void refreshEntityTrackers(LivingEntity subject) {
@@ -2150,7 +2077,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             return;
         }
         UUID sid = subject.getUniqueId();
-        EntityType bukkitMob = mobTypeByEntityUuid.get(sid);
+        EntityType bukkitMob = registry.typeOf(sid);
         if (bukkitMob == null) {
             for (Player viewer : subject.getWorld().getPlayers()) {
                 if (!viewer.getUniqueId().equals(sid)) {
@@ -2160,7 +2087,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             }
             return;
         }
-        MobDisguiseOptions opts = mobOptionsByEntityUuid.getOrDefault(sid, MobDisguiseOptions.DEFAULT);
+        MobDisguiseOptions opts = registry.optionsOf(sid);
         int eid = subject.getEntityId();
         for (Player viewer : subject.getWorld().getPlayers()) {
             if (viewer.getUniqueId().equals(subject.getUniqueId())) {
@@ -2218,7 +2145,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             PacketEvents.getAPI().getPlayerManager().sendPacketSilently(viewer, postlude);
         }
 
-        EnumMap<EquipmentSlot, ItemStack> slots = equipmentPeByEntityUuid.get(subject.getUniqueId());
+        Map<EquipmentSlot, ItemStack> slots = registry.equipmentOf(subject.getUniqueId());
         if (slots != null && !slots.isEmpty()) {
             WrapperPlayServerEntityEquipment equipment = new WrapperPlayServerEntityEquipment(
                 eid,
@@ -2228,7 +2155,9 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         }
     }
 
-    private record PlayerModel(SkinSnapshot skin, String shownName, PlayerDisguiseOptions options, String profileName) {
+    private Integer decoyIdOf(UUID subjectUuid) {
+        DisguiseRegistry.Decoy decoy = registry.decoyOf(subjectUuid);
+        return decoy == null ? null : decoy.entityId();
     }
 
     private static String profileNameOf(String shownName, PlayerDisguiseOptions options) {
@@ -2252,7 +2181,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
      * hidden, the team that hides it. The entry stays on the client until {@link #removePlayerModelFromClients}.
      */
     private List<PacketWrapper<?>> playerModelPrelude(UUID subjectUuid) {
-        PlayerModel model = subjectUuid == null ? null : playerModelByEntityUuid.get(subjectUuid);
+        PlayerModel model = subjectUuid == null ? null : registry.modelOf(subjectUuid);
         if (model == null) {
             return List.of();
         }
@@ -2293,7 +2222,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     /** Packets sent right after the player-model spawn: the scale, which is an attribute and not metadata. */
     private List<PacketWrapper<?>> playerModelPostlude(UUID subjectUuid, int entityId) {
-        PlayerModel model = subjectUuid == null ? null : playerModelByEntityUuid.get(subjectUuid);
+        PlayerModel model = subjectUuid == null ? null : registry.modelOf(subjectUuid);
         if (model == null || model.options().effectiveSize() == 1.0) {
             return List.of();
         }
@@ -2325,14 +2254,14 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     /** Spawn/metadata of a disguised entity: the player model's own metadata, or the mob's synthetic metadata. */
     private List<EntityData<?>> disguiseMetadata(ClientVersion cv, UUID subjectUuid, EntityType type, MobDisguiseOptions opts) {
-        PlayerModel model = type == EntityType.PLAYER ? playerModelByEntityUuid.get(subjectUuid) : null;
+        PlayerModel model = type == EntityType.PLAYER ? registry.modelOf(subjectUuid) : null;
         return model != null
             ? MobDisguiseSyntheticMetadata.playerFragment(cv, model.options())
             : MobDisguiseSyntheticMetadata.fragment(cv, type, opts);
     }
 
     private List<EntityData<?>> disguiseMetadata(ClientVersion cv, int entityId) {
-        return disguiseMetadata(cv, disguisedEntityIds.get(entityId), bukkitMobType(entityId), optionsForEntityId(entityId));
+        return disguiseMetadata(cv, registry.subjectOf(entityId), bukkitMobType(entityId), optionsForEntityId(entityId));
     }
 
     /**
@@ -2351,7 +2280,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             if (id == null) {
                 continue;
             }
-            if (mobTypeByEntityUuid.containsKey(id)) {
+            if (registry.isDisguised(id)) {
                 Player subject = plugin.getServer().getPlayer(id);
                 if (subject == null || !subject.isOnline()) {
                     continue;
@@ -2363,7 +2292,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 }
                 modified = true;
             } else if (viewerUuid != null && !viewerUuid.equals(id)) {
-                String spoofed = spoofedNameByPlayerUuid.get(id);
+                String spoofed = registry.spoofedNameOf(id);
                 if (spoofed == null) {
                     continue;
                 }
@@ -2388,7 +2317,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 continue;
             }
             UUID id = profile.getUUID();
-            if (mobTypeByEntityUuid.containsKey(id)) {
+            if (registry.isDisguised(id)) {
                 Player subject = plugin.getServer().getPlayer(id);
                 if (subject == null || !subject.isOnline()) {
                     continue;
@@ -2398,7 +2327,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 data.setDisplayName(Component.text(realName));
                 modified = true;
             } else if (viewerUuid != null && !viewerUuid.equals(id)) {
-                String spoofed = spoofedNameByPlayerUuid.get(id);
+                String spoofed = registry.spoofedNameOf(id);
                 if (spoofed == null) {
                     continue;
                 }
