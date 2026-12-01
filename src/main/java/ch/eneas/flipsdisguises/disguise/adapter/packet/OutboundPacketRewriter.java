@@ -51,6 +51,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /** Rewrites outgoing packets so a disguised entity appears as its disguise to every observer. */
 @Injectable
@@ -65,6 +66,7 @@ public final class OutboundPacketRewriter {
     private final EquipmentTracker equipment;
     private final PlayerModelPackets playerModels;
     private final DisguisePackets packets;
+    private final Map<PacketTypeCommon, Consumer<PacketSendEvent>> handlers;
 
     @Inject
     public OutboundPacketRewriter(
@@ -83,8 +85,8 @@ public final class OutboundPacketRewriter {
         this.equipment = equipment;
         this.playerModels = playerModels;
         this.packets = packets;
+        this.handlers = createHandlers();
     }
-
     public void onPacketSend(PacketSendEvent event) {
         if (event.getConnectionState() != ConnectionState.PLAY) {
             return;
@@ -92,255 +94,293 @@ public final class OutboundPacketRewriter {
         if (MobDisguisePacketTrace.enabled(plugin) && MobDisguisePacketTrace.allPlayTraffic(plugin)) {
             MobDisguisePacketTrace.logServerOutbound(LOG, plugin, event, "");
         }
-        if (event.getPacketType() == PacketType.Play.Server.BUNDLE) {
-            if (handleBundleMobDisguise(event)) {
+        Consumer<PacketSendEvent> handler = handlers.get(event.getPacketType());
+        if (handler != null) {
+            handler.accept(event);
+        }
+    }
+
+    private Map<PacketTypeCommon, Consumer<PacketSendEvent>> createHandlers() {
+        return Map.ofEntries(
+            Map.entry(PacketType.Play.Server.BUNDLE, this::onBundle),
+            Map.entry(PacketType.Play.Server.PLAYER_INFO_UPDATE, this::onPlayerInfoUpdate),
+            Map.entry(PacketType.Play.Server.PLAYER_INFO, this::onPlayerInfo),
+            Map.entry(PacketType.Play.Server.SPAWN_PLAYER, this::onSpawnPlayer),
+            Map.entry(PacketType.Play.Server.SPAWN_ENTITY, this::onSpawnEntity),
+            Map.entry(PacketType.Play.Server.SPAWN_LIVING_ENTITY, this::onSpawnLivingEntity),
+            Map.entry(PacketType.Play.Server.ENTITY_METADATA, this::onEntityMetadata),
+            Map.entry(PacketType.Play.Server.ENTITY_EQUIPMENT, this::onEntityEquipment),
+            Map.entry(PacketType.Play.Server.SOUND_EFFECT, this::onSoundEffect),
+            Map.entry(PacketType.Play.Server.ENTITY_SOUND_EFFECT, this::onEntitySoundEffect),
+            Map.entry(PacketType.Play.Server.ENTITY_TELEPORT, this::onEntityTeleport),
+            Map.entry(PacketType.Play.Server.ENTITY_ROTATION, this::onEntityRotation),
+            Map.entry(PacketType.Play.Server.ENTITY_HEAD_LOOK, this::onEntityHeadLook),
+            Map.entry(PacketType.Play.Server.ENTITY_RELATIVE_MOVE_AND_ROTATION, this::onEntityRelativeMoveAndRotation),
+            Map.entry(PacketType.Play.Server.ENTITY_POSITION_SYNC, this::onEntityPositionSync)
+        );
+    }
+
+    private void onBundle(PacketSendEvent event) {
+        handleBundleMobDisguise(event);
+    }
+
+    private void onPlayerInfoUpdate(PacketSendEvent event) {
+        WrapperPlayServerPlayerInfoUpdate tab = new WrapperPlayServerPlayerInfoUpdate(event);
+        if (rewritePlayerInfoUpdateForMobSubjects(tab, event.getUser().getUUID())) {
+            event.markForReEncode(true);
+            MobDisguisePacketTrace.logServerOutbound(LOG, plugin, event, "disguise: PLAYER_INFO_UPDATE name rewrite");
+        }
+        return;
+    }
+
+    private void onPlayerInfo(PacketSendEvent event) {
+        WrapperPlayServerPlayerInfo tab = new WrapperPlayServerPlayerInfo(event);
+        if (rewriteLegacyPlayerInfoForMobSubjects(tab, event.getUser().getUUID())) {
+            event.markForReEncode(true);
+            MobDisguisePacketTrace.logServerOutbound(LOG, plugin, event, "disguise: PLAYER_INFO name rewrite");
+        }
+        return;
+    }
+
+    private void onSpawnPlayer(PacketSendEvent event) {
+        WrapperPlayServerSpawnPlayer w = new WrapperPlayServerSpawnPlayer(event);
+        if (rewriteIfDisguised(w.getEntityId())) {
+            if (isOutgoingToDisguisedSubjectSelf(event, w.getEntityId())) {
                 return;
             }
+            int eid = w.getEntityId();
+            EntityType bukkitMob = registry.requireTypeOfEntity(eid);
+            UUID uuid = w.getUUID();
+            Vector3d p = w.getPosition();
+            Vector3d pos = new Vector3d(p.getX(), p.getY(), p.getZ());
+            float yaw = w.getYaw();
+            float pitch = w.getPitch();
+            User user = event.getUser();
+            ServerVersion serverVersion = event.getServerVersion();
+            MobDisguiseOptions disguiseOpts = registry.optionsOfEntity(eid);
+            PacketWrapper<?> replacement = DisguisePackets.buildMobSpawnReplacement(
+                eid,
+                uuid,
+                pos,
+                yaw,
+                pitch,
+                bukkitMob,
+                disguiseOpts
+            );
+            replacement.setServerVersion(serverVersion);
+            replacement.setClientVersion(user.getClientVersion());
+            event.setCancelled(true);
+            MobDisguisePacketTrace.logServerOutbound(
+                LOG,
+                plugin,
+                event,
+                "mob disguise: cancelled SPAWN_PLAYER; postTask mob spawn eid=" + eid + " type=" + bukkitMob
+            );
+            sendReplacementAfterPipeline(event, replacement);
         }
-        if (event.getPacketType() == PacketType.Play.Server.PLAYER_INFO_UPDATE) {
-            WrapperPlayServerPlayerInfoUpdate tab = new WrapperPlayServerPlayerInfoUpdate(event);
-            if (rewritePlayerInfoUpdateForMobSubjects(tab, event.getUser().getUUID())) {
-                event.markForReEncode(true);
-                MobDisguisePacketTrace.logServerOutbound(LOG, plugin, event, "disguise: PLAYER_INFO_UPDATE name rewrite");
-            }
-            return;
-        }
-        if (event.getPacketType() == PacketType.Play.Server.PLAYER_INFO) {
-            WrapperPlayServerPlayerInfo tab = new WrapperPlayServerPlayerInfo(event);
-            if (rewriteLegacyPlayerInfoForMobSubjects(tab, event.getUser().getUUID())) {
-                event.markForReEncode(true);
-                MobDisguisePacketTrace.logServerOutbound(LOG, plugin, event, "disguise: PLAYER_INFO name rewrite");
-            }
-            return;
-        }
-        if (event.getPacketType() == PacketType.Play.Server.SPAWN_PLAYER) {
-            WrapperPlayServerSpawnPlayer w = new WrapperPlayServerSpawnPlayer(event);
-            if (rewriteIfDisguised(w.getEntityId())) {
-                if (isOutgoingToDisguisedSubjectSelf(event, w.getEntityId())) {
-                    return;
-                }
-                int eid = w.getEntityId();
-                EntityType bukkitMob = registry.requireTypeOfEntity(eid);
-                UUID uuid = w.getUUID();
-                Vector3d p = w.getPosition();
-                Vector3d pos = new Vector3d(p.getX(), p.getY(), p.getZ());
-                float yaw = w.getYaw();
-                float pitch = w.getPitch();
-                User user = event.getUser();
-                ServerVersion serverVersion = event.getServerVersion();
-                MobDisguiseOptions disguiseOpts = registry.optionsOfEntity(eid);
-                PacketWrapper<?> replacement = DisguisePackets.buildMobSpawnReplacement(
-                    eid,
-                    uuid,
-                    pos,
-                    yaw,
-                    pitch,
-                    bukkitMob,
-                    disguiseOpts
-                );
-                replacement.setServerVersion(serverVersion);
-                replacement.setClientVersion(user.getClientVersion());
-                event.setCancelled(true);
-                MobDisguisePacketTrace.logServerOutbound(
-                    LOG,
-                    plugin,
-                    event,
-                    "mob disguise: cancelled SPAWN_PLAYER; postTask mob spawn eid=" + eid + " type=" + bukkitMob
-                );
-                sendReplacementAfterPipeline(event, replacement);
-            }
-            return;
-        }
-        if (event.getPacketType() == PacketType.Play.Server.SPAWN_ENTITY) {
-            WrapperPlayServerSpawnEntity w = new WrapperPlayServerSpawnEntity(event);
-            if (rewriteIfDisguised(w.getEntityId())) {
-                if (isOutgoingToDisguisedSubjectSelf(event, w.getEntityId())) {
-                    return;
-                }
-                int eid = w.getEntityId();
-                EntityType bukkitMob = registry.requireTypeOfEntity(eid);
-                UUID subjectUuid = registry.subjectOf(eid);
-                UUID uuid = w.getUUID().orElse(subjectUuid);
-                Vector3d p = w.getPosition();
-                Vector3d pos = new Vector3d(p.getX(), p.getY(), p.getZ());
-                float yaw = w.getYaw();
-                float pitch = w.getPitch();
-                User user = event.getUser();
-                ServerVersion serverVersion = event.getServerVersion();
-                MobDisguiseOptions disguiseOpts = registry.optionsOfEntity(eid);
-                PacketWrapper<?> replacement = DisguisePackets.buildMobSpawnReplacement(
-                    eid,
-                    uuid,
-                    pos,
-                    yaw,
-                    pitch,
-                    bukkitMob,
-                    disguiseOpts
-                );
-                replacement.setServerVersion(serverVersion);
-                replacement.setClientVersion(user.getClientVersion());
-                event.setCancelled(true);
-                MobDisguisePacketTrace.logServerOutbound(
-                    LOG,
-                    plugin,
-                    event,
-                    "mob disguise: cancelled SPAWN_ENTITY; postTask mob spawn eid=" + eid + " type=" + bukkitMob
-                );
-                sendReplacementAfterPipeline(event, replacement);
-            }
-            return;
-        }
-        if (event.getPacketType() == PacketType.Play.Server.SPAWN_LIVING_ENTITY) {
-            WrapperPlayServerSpawnLivingEntity w = new WrapperPlayServerSpawnLivingEntity(event);
-            if (rewriteIfDisguised(w.getEntityId())) {
-                if (isOutgoingToDisguisedSubjectSelf(event, w.getEntityId())) {
-                    return;
-                }
-                EntityType bukkitMob = registry.requireTypeOfEntity(w.getEntityId());
-                w.setEntityType(MobDisguiseEntityMapping.toPacketEntityType(bukkitMob));
-                ClientVersion cv = event.getUser().getClientVersion();
-                w.setEntityMetadata(new ArrayList<>(
-                    packets.disguiseMetadata(cv, w.getEntityId())
-                ));
-                if (bukkitMob == EntityType.ENDER_DRAGON) {
-                    DragonAngles.fixEnderDragonLivingSpawnAngles(w);
-                }
-                event.markForReEncode(true);
-            }
-            return;
-        }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_METADATA) {
-            WrapperPlayServerEntityMetadata w = new WrapperPlayServerEntityMetadata(event);
-            if (rewriteIfDisguised(w.getEntityId())) {
-                int eid = w.getEntityId();
-                if (isOutgoingToDisguisedSubjectSelf(event, eid)) {
-                    SelfDecoyManager.forceSelfInvisible(w);
-                    event.markForReEncode(true);
-                    return;
-                }
-                EntityType bukkitMob = registry.requireTypeOfEntity(eid);
-                ClientVersion cv = event.getUser().getClientVersion();
-                w.setEntityMetadata(new ArrayList<>(
-                    packets.disguiseMetadata(cv, eid)
-                ));
-                event.markForReEncode(true);
-                MobDisguisePacketTrace.logServerOutbound(
-                    LOG,
-                    plugin,
-                    event,
-                    "mob disguise: ENTITY_METADATA rewrite eid=" + eid + " type=" + bukkitMob
-                );
+        return;
+    }
+
+    private void onSpawnEntity(PacketSendEvent event) {
+        WrapperPlayServerSpawnEntity w = new WrapperPlayServerSpawnEntity(event);
+        if (rewriteIfDisguised(w.getEntityId())) {
+            if (isOutgoingToDisguisedSubjectSelf(event, w.getEntityId())) {
                 return;
             }
-            UUID skinnedPlayer = registry.appearanceSubjectOf(w.getEntityId());
-            PlayerDisguiseOptions appearance = skinnedPlayer == null ? null : registry.appearanceOf(skinnedPlayer);
-            if (appearance != null && !skinnedPlayer.equals(event.getUser().getUUID())) {
-                List<EntityData<?>> patched = MobDisguiseSyntheticMetadata.patchPlayerMetadata(w.getEntityMetadata(), appearance);
-                if (patched != null) {
-                    w.setEntityMetadata(patched);
-                    event.markForReEncode(true);
-                }
+            int eid = w.getEntityId();
+            EntityType bukkitMob = registry.requireTypeOfEntity(eid);
+            UUID subjectUuid = registry.subjectOf(eid);
+            UUID uuid = w.getUUID().orElse(subjectUuid);
+            Vector3d p = w.getPosition();
+            Vector3d pos = new Vector3d(p.getX(), p.getY(), p.getZ());
+            float yaw = w.getYaw();
+            float pitch = w.getPitch();
+            User user = event.getUser();
+            ServerVersion serverVersion = event.getServerVersion();
+            MobDisguiseOptions disguiseOpts = registry.optionsOfEntity(eid);
+            PacketWrapper<?> replacement = DisguisePackets.buildMobSpawnReplacement(
+                eid,
+                uuid,
+                pos,
+                yaw,
+                pitch,
+                bukkitMob,
+                disguiseOpts
+            );
+            replacement.setServerVersion(serverVersion);
+            replacement.setClientVersion(user.getClientVersion());
+            event.setCancelled(true);
+            MobDisguisePacketTrace.logServerOutbound(
+                LOG,
+                plugin,
+                event,
+                "mob disguise: cancelled SPAWN_ENTITY; postTask mob spawn eid=" + eid + " type=" + bukkitMob
+            );
+            sendReplacementAfterPipeline(event, replacement);
+        }
+        return;
+    }
+
+    private void onSpawnLivingEntity(PacketSendEvent event) {
+        WrapperPlayServerSpawnLivingEntity w = new WrapperPlayServerSpawnLivingEntity(event);
+        if (rewriteIfDisguised(w.getEntityId())) {
+            if (isOutgoingToDisguisedSubjectSelf(event, w.getEntityId())) {
+                return;
             }
+            EntityType bukkitMob = registry.requireTypeOfEntity(w.getEntityId());
+            w.setEntityType(MobDisguiseEntityMapping.toPacketEntityType(bukkitMob));
+            ClientVersion cv = event.getUser().getClientVersion();
+            w.setEntityMetadata(new ArrayList<>(
+                packets.disguiseMetadata(cv, w.getEntityId())
+            ));
+            if (bukkitMob == EntityType.ENDER_DRAGON) {
+                DragonAngles.fixEnderDragonLivingSpawnAngles(w);
+            }
+            event.markForReEncode(true);
+        }
+        return;
+    }
+
+    private void onEntityMetadata(PacketSendEvent event) {
+        WrapperPlayServerEntityMetadata w = new WrapperPlayServerEntityMetadata(event);
+        if (rewriteIfDisguised(w.getEntityId())) {
+            int eid = w.getEntityId();
+            if (isOutgoingToDisguisedSubjectSelf(event, eid)) {
+                SelfDecoyManager.forceSelfInvisible(w);
+                event.markForReEncode(true);
+                return;
+            }
+            EntityType bukkitMob = registry.requireTypeOfEntity(eid);
+            ClientVersion cv = event.getUser().getClientVersion();
+            w.setEntityMetadata(new ArrayList<>(
+                packets.disguiseMetadata(cv, eid)
+            ));
+            event.markForReEncode(true);
+            MobDisguisePacketTrace.logServerOutbound(
+                LOG,
+                plugin,
+                event,
+                "mob disguise: ENTITY_METADATA rewrite eid=" + eid + " type=" + bukkitMob
+            );
             return;
         }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_EQUIPMENT) {
-            WrapperPlayServerEntityEquipment w = new WrapperPlayServerEntityEquipment(event);
-            if (rewriteIfDisguised(w.getEntityId())) {
-                int eidEq = w.getEntityId();
-                if (isOutgoingToDisguisedSubjectSelf(event, eidEq)) {
-                    UUID selfUuid = registry.subjectOf(eidEq);
-                    Map<EquipmentSlot, ItemStack> selfSlots = registry.mergeEquipment(selfUuid, w.getEquipment());
-                    // Self equipment is passed through untouched: the client needs its real chestplate to
-                    // keep gliding with an elytra (an empty chest slot makes it cancel the glide every tick).
-                    Integer decoyId = registry.decoyIdOf(selfUuid);
-                    Player selfPlayer = event.getPlayer();
-                    if (decoyId != null && selfPlayer != null) {
-                        PacketEvents.getAPI().getPlayerManager().sendPacketSilently(
-                            selfPlayer,
-                            new WrapperPlayServerEntityEquipment(decoyId, EquipmentTracker.toOrderedEquipmentList(selfSlots))
-                        );
+        UUID skinnedPlayer = registry.appearanceSubjectOf(w.getEntityId());
+        PlayerDisguiseOptions appearance = skinnedPlayer == null ? null : registry.appearanceOf(skinnedPlayer);
+        if (appearance != null && !skinnedPlayer.equals(event.getUser().getUUID())) {
+            List<EntityData<?>> patched = MobDisguiseSyntheticMetadata.patchPlayerMetadata(w.getEntityMetadata(), appearance);
+            if (patched != null) {
+                w.setEntityMetadata(patched);
+                event.markForReEncode(true);
+            }
+        }
+        return;
+    }
+
+    private void onEntityEquipment(PacketSendEvent event) {
+        WrapperPlayServerEntityEquipment w = new WrapperPlayServerEntityEquipment(event);
+        if (rewriteIfDisguised(w.getEntityId())) {
+            int eidEq = w.getEntityId();
+            if (isOutgoingToDisguisedSubjectSelf(event, eidEq)) {
+                UUID selfUuid = registry.subjectOf(eidEq);
+                Map<EquipmentSlot, ItemStack> selfSlots = registry.mergeEquipment(selfUuid, w.getEquipment());
+                // Self equipment is passed through untouched: the client needs its real chestplate to
+                // keep gliding with an elytra (an empty chest slot makes it cancel the glide every tick).
+                Integer decoyId = registry.decoyIdOf(selfUuid);
+                Player selfPlayer = event.getPlayer();
+                if (decoyId != null && selfPlayer != null) {
+                    PacketEvents.getAPI().getPlayerManager().sendPacketSilently(
+                        selfPlayer,
+                        new WrapperPlayServerEntityEquipment(decoyId, EquipmentTracker.toOrderedEquipmentList(selfSlots))
+                    );
+                }
+                return;
+            }
+            UUID subjectUuid = registry.subjectOf(eidEq);
+            Map<EquipmentSlot, ItemStack> slots = registry.equipmentOf(subjectUuid);
+            if (slots == null || slots.isEmpty()) {
+                syncTasks.runSync(() -> {
+                    LivingEntity le = resolveDisguisedLivingOnMain(w.getEntityId());
+                    if (le != null && le.isValid()) {
+                        equipment.refreshEquipmentPeFromBukkit(le);
                     }
-                    return;
-                }
-                UUID subjectUuid = registry.subjectOf(eidEq);
-                Map<EquipmentSlot, ItemStack> slots = registry.equipmentOf(subjectUuid);
-                if (slots == null || slots.isEmpty()) {
-                    syncTasks.runSync(() -> {
-                        LivingEntity le = resolveDisguisedLivingOnMain(w.getEntityId());
-                        if (le != null && le.isValid()) {
-                            equipment.refreshEquipmentPeFromBukkit(le);
-                        }
-                    });
-                    return;
-                } else {
-                    slots = registry.mergeEquipment(subjectUuid, w.getEquipment());
-                    w.setEquipment(EquipmentTracker.toOrderedEquipmentList(slots));
-                    event.markForReEncode(true);
-                }
+                });
+                return;
+            } else {
+                slots = registry.mergeEquipment(subjectUuid, w.getEquipment());
+                w.setEquipment(EquipmentTracker.toOrderedEquipmentList(slots));
+                event.markForReEncode(true);
             }
-            return;
         }
-        if (event.getPacketType() == PacketType.Play.Server.SOUND_EFFECT) {
-            WrapperPlayServerSoundEffect w = new WrapperPlayServerSoundEffect(event);
-            Sound mapped = sounds.mapPositionalDisguiseSound(w.getSound(), w.getEffectPosition());
+        return;
+    }
+
+    private void onSoundEffect(PacketSendEvent event) {
+        WrapperPlayServerSoundEffect w = new WrapperPlayServerSoundEffect(event);
+        Sound mapped = sounds.mapPositionalDisguiseSound(w.getSound(), w.getEffectPosition());
+        if (mapped != null) {
+            w.setSound(mapped);
+            event.markForReEncode(true);
+        }
+        return;
+    }
+
+    private void onEntitySoundEffect(PacketSendEvent event) {
+        WrapperPlayServerEntitySoundEffect w = new WrapperPlayServerEntitySoundEffect(event);
+        if (rewriteIfDisguised(w.getEntityId())) {
+            Sound mapped = sounds.mapDisguiseSound(w.getSound(), registry.requireTypeOfEntity(w.getEntityId()));
             if (mapped != null) {
                 w.setSound(mapped);
                 event.markForReEncode(true);
             }
-            return;
         }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_SOUND_EFFECT) {
-            WrapperPlayServerEntitySoundEffect w = new WrapperPlayServerEntitySoundEffect(event);
-            if (rewriteIfDisguised(w.getEntityId())) {
-                Sound mapped = sounds.mapDisguiseSound(w.getSound(), registry.requireTypeOfEntity(w.getEntityId()));
-                if (mapped != null) {
-                    w.setSound(mapped);
-                    event.markForReEncode(true);
-                }
-            }
-            return;
+        return;
+    }
+
+    private void onEntityTeleport(PacketSendEvent event) {
+        WrapperPlayServerEntityTeleport w = new WrapperPlayServerEntityTeleport(event);
+        if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
+            DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
+            event.markForReEncode(true);
         }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_TELEPORT) {
-            WrapperPlayServerEntityTeleport w = new WrapperPlayServerEntityTeleport(event);
-            if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
-                DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
-                event.markForReEncode(true);
-            }
-            return;
+        return;
+    }
+
+    private void onEntityRotation(PacketSendEvent event) {
+        WrapperPlayServerEntityRotation w = new WrapperPlayServerEntityRotation(event);
+        if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
+            DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
+            event.markForReEncode(true);
         }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_ROTATION) {
-            WrapperPlayServerEntityRotation w = new WrapperPlayServerEntityRotation(event);
-            if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
-                DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
-                event.markForReEncode(true);
-            }
-            return;
+        return;
+    }
+
+    private void onEntityHeadLook(PacketSendEvent event) {
+        WrapperPlayServerEntityHeadLook w = new WrapperPlayServerEntityHeadLook(event);
+        if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
+            w.setHeadYaw(DragonAngles.wrapDegrees180(w.getHeadYaw() + 180f));
+            event.markForReEncode(true);
         }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_HEAD_LOOK) {
-            WrapperPlayServerEntityHeadLook w = new WrapperPlayServerEntityHeadLook(event);
-            if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
-                w.setHeadYaw(DragonAngles.wrapDegrees180(w.getHeadYaw() + 180f));
-                event.markForReEncode(true);
-            }
-            return;
+        return;
+    }
+
+    private void onEntityRelativeMoveAndRotation(PacketSendEvent event) {
+        WrapperPlayServerEntityRelativeMoveAndRotation w = new WrapperPlayServerEntityRelativeMoveAndRotation(event);
+        if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
+            DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
+            event.markForReEncode(true);
         }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_RELATIVE_MOVE_AND_ROTATION) {
-            WrapperPlayServerEntityRelativeMoveAndRotation w = new WrapperPlayServerEntityRelativeMoveAndRotation(event);
-            if (rewriteIfDisguised(w.getEntityId()) && isEnderDragon(w.getEntityId())) {
-                DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
-                event.markForReEncode(true);
-            }
-            return;
-        }
-        if (event.getPacketType() == PacketType.Play.Server.ENTITY_POSITION_SYNC) {
-            WrapperPlayServerEntityPositionSync w = new WrapperPlayServerEntityPositionSync(event);
-            if (rewriteIfDisguised(w.getId()) && isEnderDragon(w.getId())) {
-                EntityPositionData v = w.getValues();
-                DragonAngles.fixEnderDragonYawPitch(v.getYaw(), v.getPitch(), v::setYaw, v::setPitch);
-                event.markForReEncode(true);
-            }
+        return;
+    }
+
+    private void onEntityPositionSync(PacketSendEvent event) {
+        WrapperPlayServerEntityPositionSync w = new WrapperPlayServerEntityPositionSync(event);
+        if (rewriteIfDisguised(w.getId()) && isEnderDragon(w.getId())) {
+            EntityPositionData v = w.getValues();
+            DragonAngles.fixEnderDragonYawPitch(v.getYaw(), v.getPitch(), v::setYaw, v::setPitch);
+            event.markForReEncode(true);
         }
     }
+
 
     boolean rewriteIfDisguised(int entityId) {
         UUID subjectUuid = registry.subjectOf(entityId);
