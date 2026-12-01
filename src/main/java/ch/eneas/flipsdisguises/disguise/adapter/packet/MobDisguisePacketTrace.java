@@ -14,11 +14,20 @@ import org.slf4j.Logger;
  */
 public final class MobDisguisePacketTrace {
 
+    private static volatile boolean enabled;
+    private static volatile boolean allPlayTraffic;
+
     private MobDisguisePacketTrace() {
     }
 
+    /** Reads the trace settings from the config once; the hot packet path only reads the cached flags. */
+    public static void configure(JavaPlugin plugin) {
+        enabled = plugin.getConfig().getBoolean("mob-disguise-packet-trace", false);
+        allPlayTraffic = plugin.getConfig().getBoolean("mob-disguise-packet-trace-all-play", false);
+    }
+
     public static boolean enabled(JavaPlugin plugin) {
-        return plugin.getConfig().getBoolean("mob-disguise-packet-trace", false);
+        return enabled;
     }
 
     /**
@@ -26,7 +35,7 @@ public final class MobDisguisePacketTrace {
      * (spawn, bundles, entity meta/equipment, tab list, destroy, teams).
      */
     public static boolean allPlayTraffic(JavaPlugin plugin) {
-        return plugin.getConfig().getBoolean("mob-disguise-packet-trace-all-play", false);
+        return allPlayTraffic;
     }
 
     public static String typeName(PacketTypeCommon t) {

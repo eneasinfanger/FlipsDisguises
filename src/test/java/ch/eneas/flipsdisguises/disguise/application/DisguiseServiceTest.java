@@ -55,6 +55,8 @@ class DisguiseServiceTest {
             invocation.getArgument(0, Runnable.class).run();
             return null;
         }).when(syncTasks).runSync(any());
+        lenient().when(syncTasks.supplySync(any())).thenCallRealMethod();
+        lenient().when(mobDisguise.supportsMobType(any())).thenReturn(true);
         lenient().when(mobDisguise.isMobDisguised(any())).thenReturn(false);
         lenient().when(target.getUniqueId()).thenReturn(UUID.randomUUID());
         lenient().when(target.isOnline()).thenReturn(true);

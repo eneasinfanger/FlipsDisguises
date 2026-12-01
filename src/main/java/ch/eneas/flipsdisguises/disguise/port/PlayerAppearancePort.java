@@ -5,6 +5,7 @@ import ch.eneas.flipsdisguises.disguise.domain.SkinSnapshot;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
+import org.jetbrains.annotations.Nullable;
 
 public interface PlayerAppearancePort {
 
@@ -12,9 +13,8 @@ public interface PlayerAppearancePort {
 
     void applyImpersonation(Player player, SkinSnapshot skin, String shownNamePlain);
 
-    void applyMobLabels(Player player, EntityType type);
-
-    void applyMobLabels(Player player, EntityType type, Component displayName);
+    /** Labels the player as the mob; a {@code null} displayName falls back to the mob type's readable name. */
+    void applyMobLabels(Player player, EntityType type, @Nullable Component displayName);
 
     void restore(Player player, PlayerLookBackup backup, boolean resendViewers);
 }

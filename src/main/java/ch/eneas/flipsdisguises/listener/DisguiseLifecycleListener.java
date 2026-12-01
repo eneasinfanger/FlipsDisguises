@@ -7,6 +7,7 @@ import ch.eneas.flipsdisguises.command.CommandRateLimiter;
 import ch.eneas.flipsdisguises.disguise.application.DisguiseService;
 import ch.eneas.flipsdisguises.disguise.port.MobDisguisePort;
 import ch.eneas.flipsdisguises.compat.OptionalEvents;
+import ch.eneas.flipsdisguises.plugin.SyncTaskRunner;
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -31,6 +32,7 @@ public final class DisguiseLifecycleListener implements Listener {
     private static final long RESPAWN_DELAY_TICKS = 2L;
 
     private final PluginMain plugin;
+    private final SyncTaskRunner syncTasks;
     private final DisguiseService disguiseService;
     private final MobDisguisePort mobDisguise;
     private final CommandRateLimiter rateLimiter;
@@ -38,11 +40,13 @@ public final class DisguiseLifecycleListener implements Listener {
     @Inject
     public DisguiseLifecycleListener(
         PluginMain plugin,
+        SyncTaskRunner syncTasks,
         DisguiseService disguiseService,
         MobDisguisePort mobDisguise,
         CommandRateLimiter rateLimiter
     ) {
         this.plugin = plugin;
+        this.syncTasks = syncTasks;
         this.disguiseService = disguiseService;
         this.mobDisguise = mobDisguise;
         this.rateLimiter = rateLimiter;
@@ -72,7 +76,7 @@ public final class DisguiseLifecycleListener implements Listener {
     }
 
     private void scheduleRestore(UUID id, long delayTicks) {
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+        syncTasks.runLater(() -> {
             Player online = plugin.getServer().getPlayer(id);
             if (online != null) {
                 disguiseService.restorePersisted(online);
@@ -83,7 +87,7 @@ public final class DisguiseLifecycleListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onRespawn(PlayerRespawnEvent event) {
         UUID id = event.getPlayer().getUniqueId();
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+        syncTasks.runLater(() -> {
             Player online = plugin.getServer().getPlayer(id);
             if (online != null) {
                 disguiseService.reapplyAfterRespawn(online);
@@ -100,7 +104,7 @@ public final class DisguiseLifecycleListener implements Listener {
         if (!(event.getEntity() instanceof LivingEntity living) || living instanceof Player) {
             return;
         }
-        plugin.getServer().getScheduler().runTask(plugin, () -> disguiseService.restorePersistedLiving(living));
+        syncTasks.runSync(() -> disguiseService.restorePersistedLiving(living));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

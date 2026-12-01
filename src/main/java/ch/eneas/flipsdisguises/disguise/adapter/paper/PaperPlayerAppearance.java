@@ -13,6 +13,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
+import org.jetbrains.annotations.Nullable;
 
 @Injectable
 public final class PaperPlayerAppearance implements PlayerAppearancePort {
@@ -54,12 +55,8 @@ public final class PaperPlayerAppearance implements PlayerAppearancePort {
     }
 
     @Override
-    public void applyMobLabels(Player player, EntityType type) {
-        applyMobLabels(player, type, Component.text(prettyMobLabel(type)));
-    }
-
-    @Override
-    public void applyMobLabels(Player player, EntityType type, Component displayName) {
+    public void applyMobLabels(Player player, EntityType type, @Nullable Component label) {
+        Component displayName = label != null ? label : Component.text(prettyMobLabel(type));
         player.displayName(displayName);
         player.playerListName(Component.text(player.getName()));
         player.customName(displayName);

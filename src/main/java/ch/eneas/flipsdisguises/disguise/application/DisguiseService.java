@@ -2,7 +2,6 @@ package ch.eneas.flipsdisguises.disguise.application;
 
 import ch.eneas.flips.loader.api.Inject;
 import ch.eneas.flips.loader.api.Injectable;
-import ch.eneas.flipsdisguises.disguise.adapter.packet.MobDisguiseEntityMapping;
 import ch.eneas.flipsdisguises.disguise.domain.*;
 import ch.eneas.flipsdisguises.disguise.port.DisguiseStore;
 import ch.eneas.flipsdisguises.disguise.port.MobDisguisePort;
@@ -59,6 +58,11 @@ public final class DisguiseService {
             return Optional.ofNullable(activeByPlayer.get(target.getUniqueId()));
         }
         return mobDisguise.mobDisguiseOf(target.getUniqueId());
+    }
+
+    /** Whether the entity type can be used as a mob disguise at all. */
+    public boolean supportsMobType(EntityType type) {
+        return mobDisguise.supportsMobType(type);
     }
 
     public boolean isDisguised(LivingEntity target) {
@@ -134,11 +138,7 @@ public final class DisguiseService {
 
     private void applyLabels(Player player, StoredDisguise d) {
         if (d.kind() == StoredDisguise.Kind.MOB) {
-            if (d.options().displayName() != null) {
-                appearance.applyMobLabels(player, d.mobType(), d.options().displayName());
-            } else {
-                appearance.applyMobLabels(player, d.mobType());
-            }
+            appearance.applyMobLabels(player, d.mobType(), d.options().displayName());
         } else {
             mobDisguise.setSpoofedPlayerName(player.getUniqueId(), d.shownName());
             appearance.applyImpersonation(player, d.skin(), d.shownName());
@@ -232,16 +232,12 @@ public final class DisguiseService {
         if (!target.isOnline()) {
             return DisguiseResult.failure("Target is not online.");
         }
-        if (!MobDisguiseEntityMapping.isSupported(type)) {
+        if (!mobDisguise.supportsMobType(type)) {
             return unsupportedMobType();
         }
         try {
             prepareSubjectForNewDisguise(target, DisguiseSwitchMode.TO_MOB);
-            if (opts.displayName() != null) {
-                appearance.applyMobLabels(target, type, opts.displayName());
-            } else {
-                appearance.applyMobLabels(target, type);
-            }
+            appearance.applyMobLabels(target, type, opts.displayName());
             mobDisguise.attach(target, type, opts);
             rememberMob(target, type, opts);
             LOG.info("Applied mob disguise for {} as {}", target.getUniqueId(), type);
@@ -256,7 +252,7 @@ public final class DisguiseService {
         if (!target.isValid()) {
             return DisguiseResult.failure("That entity is no longer valid.");
         }
-        if (!MobDisguiseEntityMapping.isSupported(type)) {
+        if (!mobDisguise.supportsMobType(type)) {
             return unsupportedMobType();
         }
         try {
@@ -325,14 +321,12 @@ public final class DisguiseService {
         String requestedName,
         PlayerDisguiseOptions options
     ) {
-        CompletableFuture<DisguiseResult> done = new CompletableFuture<>();
-        syncTasks.runSync(() -> {
+        return syncTasks.supplySync(() -> {
             try {
                 if (!target.isValid()) {
-                    done.complete(DisguiseResult.failure("That entity is no longer valid."));
-                    return;
+                    return DisguiseResult.failure("That entity is no longer valid.");
                 }
-                String shown = shownNameOf(skin, requestedName);
+                String shown = skinOwnerName(skin, requestedName);
                 mobDisguise.attachPlayerModel(target, skin, shown, options);
                 try {
                     store.save(target, StoredDisguise.player(skin, shown, options, null));
@@ -340,16 +334,15 @@ public final class DisguiseService {
                     LOG.error("Failed to persist player-model disguise for entity {}", target.getUniqueId(), ex);
                 }
                 LOG.info("Applied player-model disguise for {} ({}) as '{}'", target.getUniqueId(), target.getType(), shown);
-                done.complete(DisguiseResult.ok());
+                return DisguiseResult.ok();
             } catch (Exception ex) {
                 LOG.error("Failed player-model disguise for entity {}", target.getUniqueId(), ex);
-                done.complete(DisguiseResult.failure("Could not apply disguise to that entity."));
+                return DisguiseResult.failure("Could not apply disguise to that entity.");
             }
         });
-        return done;
     }
 
-    private static String shownNameOf(SkinSnapshot skin, String requestedName) {
+    private static String skinOwnerName(SkinSnapshot skin, String requestedName) {
         return skin.getDisplayName() == null || skin.getDisplayName().isBlank() ? requestedName.trim() : skin.getDisplayName();
     }
 
@@ -357,7 +350,7 @@ public final class DisguiseService {
     private static String shownNameOf(SkinSnapshot skin, String requestedName, PlayerDisguiseOptions options) {
         return options.displayName() != null
             ? PlainTextComponentSerializer.plainText().serialize(options.displayName())
-            : shownNameOf(skin, requestedName);
+            : skinOwnerName(skin, requestedName);
     }
 
     private CompletableFuture<DisguiseResult> scheduleApplyPlayer(
@@ -366,12 +359,10 @@ public final class DisguiseService {
         String requestedName,
         PlayerDisguiseOptions options
     ) {
-        CompletableFuture<DisguiseResult> done = new CompletableFuture<>();
-        syncTasks.runSync(() -> {
+        return syncTasks.supplySync(() -> {
             try {
                 if (!target.isOnline()) {
-                    done.complete(DisguiseResult.failure("Target went offline."));
-                    return;
+                    return DisguiseResult.failure("Target went offline.");
                 }
                 prepareSubjectForNewDisguise(target, DisguiseSwitchMode.TO_PLAYER);
                 String shown = shownNameOf(skin, requestedName, options);
@@ -385,13 +376,12 @@ public final class DisguiseService {
                     shown,
                     skin.getSkinSourceUuid()
                 );
-                done.complete(DisguiseResult.ok());
+                return DisguiseResult.ok();
             } catch (Exception ex) {
                 LOG.error("Failed applying disguise for {}", target.getUniqueId(), ex);
-                done.complete(DisguiseResult.failure("Could not apply disguise."));
+                return DisguiseResult.failure("Could not apply disguise.");
             }
         });
-        return done;
     }
 
     private void prepareSubjectForNewDisguise(Player target, DisguiseSwitchMode mode) {

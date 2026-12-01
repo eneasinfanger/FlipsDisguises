@@ -18,4 +18,9 @@ public final class PaperSyncTaskRunner implements SyncTaskRunner {
     public void runSync(Runnable task) {
         plugin.getServer().getScheduler().runTask(plugin, task);
     }
+
+    @Override
+    public void runLater(Runnable task, long delayTicks) {
+        plugin.getServer().getScheduler().runTaskLater(plugin, task, delayTicks);
+    }
 }

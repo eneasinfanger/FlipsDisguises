@@ -8,7 +8,6 @@ import ch.eneas.flipsdisguises.command.args.disgopts.MobDisguiseOptionsArgument;
 import ch.eneas.flipsdisguises.command.args.disgopts.PlayerDisguiseFlags;
 import ch.eneas.flipsdisguises.command.args.disgopts.PlayerDisguiseOptionsArgument;
 import ch.eneas.flipsdisguises.disguise.domain.PlayerDisguiseOptions;
-import ch.eneas.flipsdisguises.disguise.adapter.packet.MobDisguiseEntityMapping;
 import ch.eneas.flipsdisguises.disguise.application.DisguiseResult;
 import ch.eneas.flipsdisguises.disguise.application.DisguiseService;
 import ch.eneas.flipsdisguises.disguise.domain.MobDisguiseOptions;
@@ -81,7 +80,7 @@ public final class DisguiseCommands implements CommandRegister {
                     ));
                     return;
                 }
-                if (!MobDisguiseEntityMapping.isSupported(type)) {
+                if (!disguiseService.supportsMobType(type)) {
                     sender.sendMessage(Component.text(
                         "That entity cannot be used as a mob disguise (non-living, blocked, or unmapped).",
                         NamedTextColor.RED
@@ -115,7 +114,7 @@ public final class DisguiseCommands implements CommandRegister {
                     ));
                     return;
                 }
-                if (!MobDisguiseEntityMapping.isSupported(type)) {
+                if (!disguiseService.supportsMobType(type)) {
                     sender.sendMessage(Component.text(
                         "That entity cannot be used as a mob disguise (non-living, blocked, or unmapped).",
                         NamedTextColor.RED

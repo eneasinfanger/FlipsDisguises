@@ -1,6 +1,7 @@
 package ch.eneas.flipsdisguises.disguise.adapter.packet;
 
 import ch.eneas.PluginMain;
+import ch.eneas.flipsdisguises.plugin.SyncTaskRunner;
 import ch.eneas.flips.loader.api.Inject;
 import ch.eneas.flips.loader.api.Injectable;
 import ch.eneas.flipsdisguises.disguise.domain.MobDisguiseOptions;
@@ -118,6 +119,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     private static final Logger LOG = LoggerFactory.getLogger(PacketMobDisguisePort.class);
 
     private final PluginMain plugin;
+    private final SyncTaskRunner syncTasks;
     private final Map<UUID, EntityType> mobTypeByEntityUuid = new ConcurrentHashMap<>();
     private final Map<UUID, MobDisguiseOptions> mobOptionsByEntityUuid = new ConcurrentHashMap<>();
     private final Map<Integer, UUID> disguisedEntityIds = new ConcurrentHashMap<>();
@@ -249,14 +251,16 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     @Inject
-    public PacketMobDisguisePort(PluginMain plugin) {
+    public PacketMobDisguisePort(PluginMain plugin, SyncTaskRunner syncTasks) {
         this.plugin = plugin;
+        this.syncTasks = syncTasks;
     }
 
     public void registerPacketListener() {
         if (packetHandle != null) {
             return;
         }
+        MobDisguisePacketTrace.configure(plugin);
         packetHandle = PacketEvents.getAPI().getEventManager().registerListener(this, PacketListenerPriority.NORMAL);
         soundAnchorTask = plugin.getServer().getScheduler().runTaskTimer(plugin, this::snapshotSoundAnchors, 1L, 1L);
         registerVersionDependentEvents();
@@ -299,6 +303,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     @Override
+    public boolean supportsMobType(EntityType type) {
+        return MobDisguiseEntityMapping.isSupported(type);
+    }
+
+    @Override
     public boolean isMobDisguised(UUID entityUuid) {
         return mobTypeByEntityUuid.containsKey(entityUuid);
     }
@@ -337,7 +346,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         UUID sid = subject.getUniqueId();
         PlayerModel replacedModel = playerModelByEntityUuid.remove(sid);
         if (replacedModel != null) {
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> removePlayerModelFromClients(sid, replacedModel), 5L);
+            syncTasks.runLater(() -> removePlayerModelFromClients(sid, replacedModel), 5L);
         }
         mobTypeByEntityUuid.put(sid, type);
         mobOptionsByEntityUuid.put(sid, options == null ? MobDisguiseOptions.DEFAULT : options);
@@ -345,11 +354,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         if (plugin.getServer().isPrimaryThread()) {
             refreshEquipmentPeFromBukkit(subject);
         } else {
-            plugin.getServer().getScheduler().runTask(plugin, () -> refreshEquipmentPeFromBukkit(subject));
+            syncTasks.runSync(() -> refreshEquipmentPeFromBukkit(subject));
         }
         refreshEntityTrackers(subject);
         if (subject instanceof Player) {
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> spawnSelfDecoy(subject), 3L);
+            syncTasks.runLater(() -> spawnSelfDecoy(subject), 3L);
         }
     }
 
@@ -366,7 +375,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         if (model != null) {
             // Only after the tracker refresh has destroyed the client entity: dropping the profile earlier would
             // make the still-spawned player model fall back to the default skin for a moment.
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> removePlayerModelFromClients(sid, model), 5L);
+            syncTasks.runLater(() -> removePlayerModelFromClients(sid, model), 5L);
         }
     }
 
@@ -396,7 +405,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
 
     @Override
     public void syncNewObserver(Player observer) {
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+        syncTasks.runLater(() -> {
             if (!observer.isOnline()) {
                 return;
             }
@@ -416,7 +425,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 }
                 toRefresh.add(disguised);
             }
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+            syncTasks.runLater(() -> {
                 if (!observer.isOnline()) {
                     return;
                 }
@@ -555,7 +564,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             return;
         }
         Player observer = event.getPlayer();
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> sendPlayerAppearance(subject, observer), 3L);
+        syncTasks.runLater(() -> sendPlayerAppearance(subject, observer), 3L);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -569,14 +578,14 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         // The respawned player is a new entity with a new id. Re-key immediately so spawn packets sent to
         // observers before the next tick are already rewritten, instead of briefly showing a real player.
         syncEntityId(event.getPlayer());
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
+        syncTasks.runSync(() -> {
             Player p = plugin.getServer().getPlayer(sid);
             if (p != null && mobTypeByEntityUuid.containsKey(sid)) {
                 syncEntityId(p);
                 refreshEquipmentPeFromBukkit(p);
                 refreshEntityTrackers(p);
                 // The client rebuilds its world on respawn; a decoy sent before that finishes is lost.
-                plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+                syncTasks.runLater(() -> {
                     Player again = plugin.getServer().getPlayer(sid);
                     if (again != null) {
                         spawnSelfDecoy(again);
@@ -599,7 +608,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
      */
     private void scheduleObserverHeal(UUID observerUuid) {
         for (long delay : new long[] {15L, 50L}) {
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> healObserver(observerUuid), delay);
+            syncTasks.runLater(() -> healObserver(observerUuid), delay);
         }
     }
 
@@ -654,11 +663,11 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         Player p = event.getPlayer();
         scheduleObserverHeal(p.getUniqueId());
         if (mobTypeByEntityUuid.containsKey(p.getUniqueId())) {
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            syncTasks.runSync(() -> {
                 syncEntityId(p);
                 refreshEquipmentPeFromBukkit(p);
                 refreshEntityTrackers(p);
-                plugin.getServer().getScheduler().runTaskLater(plugin, () -> spawnSelfDecoy(p), 3L);
+                syncTasks.runLater(() -> spawnSelfDecoy(p), 3L);
             });
         }
     }
@@ -712,7 +721,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         Player p = event.getPlayer();
         if (mobTypeByEntityUuid.containsKey(p.getUniqueId())) {
             // The event fires before the held slot changes; read it again next tick.
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            syncTasks.runSync(() -> {
                 if (p.isOnline()) {
                     refreshEquipmentPeFromBukkit(p);
                 }
@@ -770,7 +779,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             }
         }
         if (attackEffects && !offHand) {
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            syncTasks.runSync(() -> {
                 Player subject = plugin.getServer().getPlayer(subjectUuid);
                 if (subject == null || !subject.isOnline()) {
                     return;
@@ -831,14 +840,14 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             target.sendPacketSilently(new WrapperPlayServerEntityStatus(entityId, ATTACK_ANIMATION_STATUS));
         } else if (disguise == EntityType.GOAT) {
             target.sendPacketSilently(new WrapperPlayServerEntityStatus(entityId, GOAT_LOWER_HEAD_STATUS));
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> target.sendPacketSilently(
+            syncTasks.runLater(() -> target.sendPacketSilently(
                 new WrapperPlayServerEntityStatus(entityId, GOAT_RAISE_HEAD_STATUS)
             ), 12L);
         } else {
             MetadataPose pose = METADATA_ATTACK_POSES.get(disguise);
             if (pose != null) {
                 target.sendPacketSilently(metadataPacket(entityId, pose.on()));
-                plugin.getServer().getScheduler().runTaskLater(plugin, () -> target.sendPacketSilently(
+                syncTasks.runLater(() -> target.sendPacketSilently(
                     metadataPacket(entityId, pose.off())
                 ), 10L);
             }
@@ -1297,7 +1306,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                     u -> new EnumMap<>(EquipmentSlot.class)
                 );
                 if (slots.isEmpty()) {
-                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    syncTasks.runSync(() -> {
                         LivingEntity le = resolveDisguisedLivingOnMain(w.getEntityId());
                         if (le != null && le.isValid()) {
                             refreshEquipmentPeFromBukkit(le);
@@ -2114,7 +2123,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     }
 
     private void refreshEntityTrackers(LivingEntity subject) {
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+        syncTasks.runLater(() -> {
             if (!subject.isValid()) {
                 return;
             }
@@ -2126,7 +2135,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
                 }
                 PacketEvents.getAPI().getPlayerManager().sendPacketSilently(viewer, new WrapperPlayServerDestroyEntities(eid));
             }
-            plugin.getServer().getScheduler().runTaskLater(plugin, () -> resendMobDisguiseToOtherViewers(subject), 2L);
+            syncTasks.runLater(() -> resendMobDisguiseToOtherViewers(subject), 2L);
         }, 1L);
     }
 

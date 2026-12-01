@@ -13,6 +13,9 @@ import java.util.UUID;
 
 public interface MobDisguisePort {
 
+    /** Whether {@code type} can be shown as a mob disguise (living, mapped on the wire, not blocklisted). */
+    boolean supportsMobType(EntityType type);
+
     boolean isMobDisguised(UUID entityUuid);
 
     /**
