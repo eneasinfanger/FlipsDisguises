@@ -14,7 +14,7 @@
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <commandapi.version>12.1.0</commandapi.version>
-        <packetevents.version>2.11.2</packetevents.version>
+        <packetevents.version>2.14.0</packetevents.version>
     </properties>
 
     <dependencies>
@@ -269,8 +269,6 @@
                                 <excludes>
                                     <exclude>net.kyori:adventure-api</exclude>
                                     <exclude>net.kyori:adventure-key</exclude>
-                                    <exclude>net.kyori:examination-api</exclude>
-                                    <exclude>net.kyori:examination-string</exclude>
                                     <exclude>org.jetbrains:annotations</exclude>
                                     <exclude>org.checkerframework:checker-qual</exclude>
                                     <exclude>com.google.errorprone:error_prone_annotations</exclude>
