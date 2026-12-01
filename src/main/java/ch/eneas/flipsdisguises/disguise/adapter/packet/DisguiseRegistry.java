@@ -124,10 +124,29 @@ public final class DisguiseRegistry {
         return subjectByEntityId.containsKey(entityId);
     }
 
+    /** The disguise type of the entity with this id; throws if it is not disguised (callers checked already). */
+    public EntityType requireTypeOfEntity(int entityId) {
+        DisguiseState state = stateOfEntity(entityId);
+        if (state == null) {
+            throw new IllegalStateException("No bukkit mob type for entity " + entityId);
+        }
+        return state.type();
+    }
+
+    public MobDisguiseOptions optionsOfEntity(int entityId) {
+        DisguiseState state = stateOfEntity(entityId);
+        return state == null || state.options() == null ? MobDisguiseOptions.DEFAULT : state.options();
+    }
+
     // --- self decoys ---
 
     public @Nullable Decoy decoyOf(UUID subject) {
         return decoys.get(subject);
+    }
+
+    public @Nullable Integer decoyIdOf(UUID subject) {
+        Decoy decoy = decoys.get(subject);
+        return decoy == null ? null : decoy.entityId();
     }
 
     public boolean isDecoyId(int entityId) {
