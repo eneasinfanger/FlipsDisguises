@@ -8,7 +8,6 @@ import com.github.retrooper.packetevents.PacketEvents;
 import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import org.bukkit.plugin.java.JavaPlugin;
 
-import java.util.List;
 import java.util.logging.Level;
 
 /**
@@ -72,7 +71,7 @@ public class PluginMain extends JavaPlugin {
     private void startLoader() {
         int traceLvl = getConfig().getInt("trace-level", 0);
         FlipsLoader.getLoader().initPluginClasses(this, c -> {
-            c.ignoredPackages(List.of(SHADED_PACKAGE));
+            c.ignoredPackages(SHADED_PACKAGE);
             if (traceLvl >= 1) {
                 c.debugLoader(DebugCategory.INITIALIZATION);
             }
