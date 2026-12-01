@@ -6,6 +6,7 @@ import ch.eneas.flipsdisguises.disguise.port.PlayerAppearancePort;
 import ch.eneas.flipsdisguises.disguise.port.SkinCatalog;
 import ch.eneas.flipsdisguises.plugin.SyncTaskRunner;
 import ch.eneas.flipsdisguises.disguise.domain.PlayerDisguiseOptions;
+import ch.eneas.flipsdisguises.disguise.domain.PlayerLookBackup;
 import ch.eneas.flipsdisguises.disguise.domain.SkinSnapshot;
 import ch.eneas.flipsdisguises.disguise.domain.StoredDisguise;
 import org.bukkit.entity.EntityType;
@@ -27,8 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -171,5 +175,107 @@ class DisguiseServiceTest {
         svc.restorePersistedLiving(zombie);
 
         verify(mobDisguise).attachPlayerModel(zombie, skin, "Notch", options);
+    }
+
+    @Test
+    void disguiseAsMobRejectsUnsupportedTypes() {
+        when(mobDisguise.supportsMobType(EntityType.ARROW)).thenReturn(false);
+        DisguiseService svc = new DisguiseService(syncTasks, skins, appearance, mobDisguise, store);
+
+        DisguiseResult r = svc.disguiseAsMob(target, EntityType.ARROW, null);
+
+        assertInstanceOf(DisguiseResult.Failure.class, r);
+        verifyNoInteractions(appearance, store);
+        verify(mobDisguise, never()).attach(any(), any(), any());
+    }
+
+    @Test
+    void mobDisguiseOfPlayerIsRememberedAndUndisguiseRestoresTheOriginal() {
+        PlayerLookBackup original = new PlayerLookBackup(skin(), null, null, null, false);
+        when(appearance.capture(target)).thenReturn(original);
+        DisguiseService svc = new DisguiseService(syncTasks, skins, appearance, mobDisguise, store);
+
+        assertInstanceOf(DisguiseResult.Ok.class, svc.disguiseAsMob(target, EntityType.ZOMBIE, null));
+
+        assertTrue(svc.isDisguised(target));
+        assertEquals(StoredDisguise.Kind.MOB, svc.activeDisguise(target).orElseThrow().kind());
+        assertEquals(original, svc.activeDisguise(target).orElseThrow().original());
+        verify(appearance).applyMobLabels(target, EntityType.ZOMBIE, null);
+        verify(store).save(eq(target), any());
+
+        assertInstanceOf(DisguiseResult.Ok.class, svc.undisguise(target));
+
+        assertFalse(svc.isDisguised(target));
+        verify(store).clear(target);
+        verify(appearance).restore(target, original, true);
+    }
+
+    @Test
+    void secondDisguiseKeepsTheFirstOriginalLook() {
+        PlayerLookBackup original = new PlayerLookBackup(skin(), null, null, null, false);
+        when(appearance.capture(target)).thenReturn(original);
+        DisguiseService svc = new DisguiseService(syncTasks, skins, appearance, mobDisguise, store);
+
+        svc.disguiseAsMob(target, EntityType.ZOMBIE, null);
+        svc.disguiseAsMob(target, EntityType.PIG, null);
+
+        verify(appearance, times(1)).capture(target);
+        assertEquals(EntityType.PIG, svc.activeDisguise(target).orElseThrow().mobType());
+        assertEquals(original, svc.activeDisguise(target).orElseThrow().original());
+    }
+
+    @Test
+    void forgetDropsInMemoryStateButKeepsThePersistedDisguise() {
+        PlayerLookBackup original = new PlayerLookBackup(skin(), null, null, null, false);
+        when(appearance.capture(target)).thenReturn(original);
+        DisguiseService svc = new DisguiseService(syncTasks, skins, appearance, mobDisguise, store);
+        svc.disguiseAsMob(target, EntityType.ZOMBIE, null);
+
+        svc.forget(target.getUniqueId());
+
+        assertFalse(svc.isDisguised(target));
+        verify(store, never()).clear(any());
+        verify(mobDisguise).detachDisconnected(target.getUniqueId());
+    }
+
+    @Test
+    void restorePersistedReappliesTheSavedMobDisguiseWithAFreshSkin() {
+        PlayerLookBackup saved = new PlayerLookBackup(null, "Display", "List", "Custom", true);
+        PlayerLookBackup fresh = new PlayerLookBackup(skin(), null, null, null, false);
+        when(appearance.capture(target)).thenReturn(fresh);
+        when(store.load(target)).thenReturn(Optional.of(StoredDisguise.mob(EntityType.ZOMBIE, null, saved)));
+        DisguiseService svc = new DisguiseService(syncTasks, skins, appearance, mobDisguise, store);
+
+        svc.restorePersisted(target);
+
+        StoredDisguise active = svc.activeDisguise(target).orElseThrow();
+        assertEquals(fresh.getSkin(), active.original().getSkin());
+        assertEquals("Display", active.original().getDisplayPlainOrNull());
+        assertTrue(active.original().isCustomNameVisibleBefore());
+        verify(mobDisguise).attach(eq(target), eq(EntityType.ZOMBIE), any());
+    }
+
+    @Test
+    void restorePersistedIsANoOpWhenAlreadyDisguised() {
+        when(appearance.capture(target)).thenReturn(new PlayerLookBackup(skin(), null, null, null, false));
+        DisguiseService svc = new DisguiseService(syncTasks, skins, appearance, mobDisguise, store);
+        svc.disguiseAsMob(target, EntityType.ZOMBIE, null);
+
+        svc.restorePersisted(target);
+
+        verify(store, never()).load(any());
+    }
+
+    @Test
+    void supplySyncCompletesExceptionallyWhenTheTaskThrows() {
+        CompletableFuture<String> failed = syncTasks.supplySync(() -> {
+            throw new IllegalStateException("boom");
+        });
+
+        assertTrue(failed.isCompletedExceptionally());
+    }
+
+    private static SkinSnapshot skin() {
+        return new SkinSnapshot(UUID.randomUUID(), "Original", List.of());
     }
 }

@@ -29,8 +29,10 @@ locally.
 ## Architecture
 
 Hexagonal/clean architecture, organized **by feature**, not by technical layer. The core invariant: domain
-and application code never import Bukkit/Paper/PacketEvents types directly except through a `port` interface
-— all framework-specific code lives in `adapter` packages.
+and application code never import PacketEvents or an `adapter` package, and never touch a Bukkit *entity*
+(`Player`, `LivingEntity`, ...) except through a `port` interface — all framework-specific behaviour lives in
+`adapter` packages. Bukkit *value types* (`EntityType`, `DyeColor`, `Pose`) may appear in the domain and ports; wrapping
+them would add noise without isolating anything.
 
 ```
 ch.eneas.PluginMain                        — JavaPlugin entry point
@@ -43,8 +45,8 @@ ch.eneas.flipsdisguises/
     domain/         — framework-free models: MobDisguiseOptions, PlayerLookBackup, SkinSnapshot, SkinProperty
     port/           — interfaces the application layer depends on: DisguiseRenderPort, PlayerAppearancePort, SkinCatalog
     adapter/paper/  — Paper implementations of ports (PaperPlayerAppearance, PaperSkinCatalog w/ Caffeine cache)
-    adapter/packet/ — PacketEvents-based implementation of DisguiseRenderPort (PacketDisguiseRenderPort) plus
-                      entity-type mapping, synthetic metadata, and packet tracing helpers
+    adapter/packet/ — PacketEvents-based implementation of DisguiseRenderPort (PacketDisguiseRenderPort, a thin
+                      attach/detach facade) and the collaborators it delegates to; see "Mob disguise mechanism"
     meta/           — small shared enums/annotations describing disguise argument types
   listener/         — Bukkit event listeners (join/quit lifecycle)
   plugin/           — FlipsLoader-managed services: SyncTaskRunner port + PaperSyncTaskRunner, ApiRegistrationService,
@@ -66,7 +68,7 @@ One jar runs on every server from 1.20.5 up. It is compiled against `paper-api` 
   `ServerVersions.atLeast(...)`.
 - **Event that only exists on newer servers:** don't write an `@EventHandler` for it (a missing event class breaks the
   whole listener). Register it by name through `OptionalEvents.register(...)` and give older servers a fallback
-  (see `PacketDisguiseRenderPort.registerVersionDependentEvents`).
+  (see `DisguiseEventListener.registerOptionalEvents`).
 - **Metadata:** mob indices are the same on every supported version; only the player ("avatar") indices moved, at
   1.21.9, and are looked up through `avatarMainHandIndex()` / `avatarSkinPartsIndex()`. Before writing a data type that
   only newer *clients* know, go through `addIfWritable` (an unknown type is written as id -1 and disconnects the client).
@@ -110,9 +112,22 @@ All commands are built with CommandAPI's fluent `CommandAPICommand` builder (see
 
 ### Mob disguise mechanism (packet rewriting)
 
-`PacketDisguiseRenderPort` is the most complex adapter: the server-side entity stays a real `Player` (so damage,
-knockback, and collision all work normally), but outgoing packets are rewritten per-observer so the player
-appears as a mob:
+The server-side entity stays a real `Player` (so damage, knockback, and collision all work normally), but outgoing
+packets are rewritten per-observer so the player appears as a mob. The work is split across `adapter/packet/`:
+
+| Class | Responsibility |
+| --- | --- |
+| `PacketDisguiseRenderPort` | `DisguiseRenderPort` implementation (attach/detach lifecycle) and the PacketEvents listener facade |
+| `DisguiseRegistry` | All per-entity state. One immutable `DisguiseState` per entity, swapped atomically, because packet (netty) threads read it while the main thread writes it. Equipment is immutable snapshots. Never hand out mutable maps |
+| `OutboundPacketRewriter` | Rewrites outgoing packets through a per-`PacketType` handler table, including bundle sub-packets |
+| `SelfDecoyManager` | The client-side-only mob a disguised player sees of themselves, and hiding their real model |
+| `EquipmentTracker`, `DisguiseSounds`, `AttackAnimations` | Equipment cache, sound remapping, attack animations/sounds |
+| `ViewerSync` | Re-sending a disguise to viewers (new observer, respawn, world change) |
+| `SkinDisguiseAppearance`, `PlayerModelPackets`, `DisguisePackets`, `DragonAngles` | Skin-disguise appearance, player-model packets, packet builders, dragon angle fixes |
+| `DisguiseEventListener` | The Bukkit events that keep all of the above correct (respawn, world change, teleport, ...) |
+
+Schedule delayed work through `SyncTaskRunner` (`runSync`/`runLater`/`supplySync`), not `plugin.getServer().getScheduler()`.
+How it works:
 
 - PacketEvents is shaded into the plugin jar (relocated under `ch.eneas.flipsdisguises.shaded.pe*` in the
   shade plugin config) and bootstrapped manually in `PluginMain` — do not add a standalone PacketEvents
@@ -120,15 +135,16 @@ appears as a mob:
 - An outgoing `PacketListener` intercepts `SPAWN_ENTITY`/`SPAWN_LIVING_ENTITY`/`ENTITY_METADATA`/
   `ENTITY_EQUIPMENT`/player-info packets to replace the entity type and strip player-only metadata for every
   observer except the subject.
-- The subject sees their own mob model via the same rewrite path (no self-`hideEntity` special-casing).
+- The subject's own client keeps its connection entity as a `Player`, so packets about it are not type-rewritten.
+  Instead they get a client-side decoy mob (`SelfDecoyManager`) while the real model is forced invisible.
 - `MobDisguiseEntityMapping` defines which Bukkit `EntityType`s are eligible: must be `isAlive()`, have a
   matching PacketEvents `EntityTypes` constant, and not be on the blocklist (`PLAYER`, `UNKNOWN`, display/
   interaction/marker entities, non-living entities like boats/minecarts/arrows).
 - `MobDisguiseSyntheticMetadata` builds a safe, small metadata subset (name, variant, size, etc.) so player
   metadata indices are never sent under a mob's metadata schema (mismatches here cause client disconnects).
 - Respawn, world change, and new-observer joins require re-syncing entity ids and resending
-  spawn/metadata/equipment packets — see `syncNewObserver`, `detachDisconnected`, and the respawn/world-change
-  listeners in `PacketDisguiseRenderPort`.
+  spawn/metadata/equipment packets — see `ViewerSync`, `PacketDisguiseRenderPort.detachDisconnected`, and the
+  respawn/world-change handlers in `DisguiseEventListener`.
 
 ### Player (skin) disguise
 

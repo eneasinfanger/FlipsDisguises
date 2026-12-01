@@ -8,8 +8,13 @@ import com.github.retrooper.packetevents.PacketEvents;
 import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.List;
 import java.util.logging.Level;
 
+/**
+ * Plugin entry point. It is {@link Injectable} so the services that need the plugin (scheduling, config, listener
+ * registration) can have it injected like any other collaborator.
+ */
 @Injectable
 public class PluginMain extends JavaPlugin {
     private static final String SHADED_PACKAGE = "ch.eneas.flipsdisguises.shaded";
@@ -25,26 +30,49 @@ public class PluginMain extends JavaPlugin {
         }
         saveDefaultConfig();
         reloadConfig();
+        // PacketEvents must be initialized before any PacketEvents-dependent @Injectable is constructed.
+        if (!startPacketEvents()) {
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+        startLoader();
+    }
+
+    @Override
+    public void onDisable() {
+        stopLoader();
+        stopPacketEvents();
+    }
+
+    private boolean startPacketEvents() {
         try {
             var api = SpigotPacketEventsBuilder.build(this);
             PacketEvents.setAPI(api);
             api.getSettings().checkForUpdates(false);
             api.load();
             api.init();
+            return true;
         } catch (Exception ex) {
             getLogger().log(Level.SEVERE, "PacketEvents failed to start; disabling plugin.", ex);
-            try {
-                if (PacketEvents.getAPI() != null) {
-                    PacketEvents.getAPI().terminate();
-                }
-            } catch (Exception ignored) {
-            }
-            getServer().getPluginManager().disablePlugin(this);
-            return;
+            stopPacketEvents();
+            return false;
         }
+    }
+
+    private void stopPacketEvents() {
+        try {
+            if (PacketEvents.getAPI() != null) {
+                PacketEvents.getAPI().terminate();
+            }
+        } catch (Exception ex) {
+            getSLF4JLogger().error("Failed to terminate PacketEvents API:", ex);
+        }
+    }
+
+    private void startLoader() {
         int traceLvl = getConfig().getInt("trace-level", 0);
         FlipsLoader.getLoader().initPluginClasses(this, c -> {
-            c.ignoredPackages(SHADED_PACKAGE);
+            c.ignoredPackages(List.of(SHADED_PACKAGE));
             if (traceLvl >= 1) {
                 c.debugLoader(DebugCategory.INITIALIZATION);
             }
@@ -55,22 +83,15 @@ public class PluginMain extends JavaPlugin {
         loaderStarted = true;
     }
 
-    @Override
-    public void onDisable() {
-        if (loaderStarted) {
-            try {
-                FlipsLoader.deinitPlugin(this);
-            } catch (Exception e) {
-                getSLF4JLogger().error("Failed to deinitialize FlipsLoader:", e);
-            }
-            loaderStarted = false;
+    private void stopLoader() {
+        if (!loaderStarted) {
+            return;
         }
         try {
-            if (PacketEvents.getAPI() != null && PacketEvents.getAPI().isInitialized()) {
-                PacketEvents.getAPI().terminate();
-            }
-        } catch (Exception ex) {
-            getSLF4JLogger().error("Failed to terminate PacketEvents API:", ex);
+            FlipsLoader.deinitPlugin(this);
+        } catch (Exception e) {
+            getSLF4JLogger().error("Failed to deinitialize FlipsLoader:", e);
         }
+        loaderStarted = false;
     }
 }
