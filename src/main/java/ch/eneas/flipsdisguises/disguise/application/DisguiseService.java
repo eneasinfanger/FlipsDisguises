@@ -31,8 +31,8 @@ public final class DisguiseService {
     private final PlayerAppearancePort appearance;
     private final MobDisguisePort mobDisguise;
     private final DisguiseStore store;
-    private final Map<UUID, PlayerLookBackup> originalsByPlayer = new ConcurrentHashMap<>();
-    private final Map<UUID, StoredDisguise> activeByPlayer = new ConcurrentHashMap<>();
+    /** Per player: the look to restore on undisguise, and the disguise currently applied (null while switching). */
+    private final Map<UUID, PlayerSession> sessions = new ConcurrentHashMap<>();
 
     @Inject
     public DisguiseService(
@@ -55,7 +55,7 @@ public final class DisguiseService {
      */
     public Optional<StoredDisguise> activeDisguise(LivingEntity target) {
         if (target instanceof Player) {
-            return Optional.ofNullable(activeByPlayer.get(target.getUniqueId()));
+            return Optional.ofNullable(sessions.get(target.getUniqueId())).map(PlayerSession::active);
         }
         return mobDisguise.mobDisguiseOf(target.getUniqueId());
     }
@@ -74,8 +74,7 @@ public final class DisguiseService {
      * re-applied by {@link #restorePersisted(Player)} on the next join.
      */
     public void forget(UUID playerId) {
-        originalsByPlayer.remove(playerId);
-        activeByPlayer.remove(playerId);
+        sessions.remove(playerId);
         mobDisguise.detachDisconnected(playerId);
         mobDisguise.clearSpoofedPlayerName(playerId);
         mobDisguise.clearPlayerAppearance(playerId);
@@ -86,7 +85,7 @@ public final class DisguiseService {
      */
     public void restorePersisted(Player player) {
         UUID id = player.getUniqueId();
-        if (!player.isOnline() || originalsByPlayer.containsKey(id)) {
+        if (!player.isOnline() || sessions.containsKey(id)) {
             return;
         }
         Optional<StoredDisguise> loaded = store.load(player);
@@ -106,17 +105,15 @@ public final class DisguiseService {
                 saved.getCustomNamePlainOrNull(),
                 saved.isCustomNameVisibleBefore()
             );
-            originalsByPlayer.put(id, original);
             StoredDisguise active = stored.withOriginal(original);
-            activeByPlayer.put(id, active);
+            sessions.put(id, new PlayerSession(original, active));
             applyLabels(player, active);
             if (active.kind() == StoredDisguise.Kind.MOB) {
                 mobDisguise.attach(player, active.mobType(), active.options());
             }
             LOG.info("Restored saved {} disguise for {}", active.kind(), id);
         } catch (Exception ex) {
-            originalsByPlayer.remove(id);
-            activeByPlayer.remove(id);
+            sessions.remove(id);
             LOG.error("Failed to restore saved disguise for {}", id, ex);
         }
     }
@@ -125,7 +122,7 @@ public final class DisguiseService {
      * Respawning creates a new player entity, which may come back without the disguise's names/profile.
      */
     public void reapplyAfterRespawn(Player player) {
-        StoredDisguise active = activeByPlayer.get(player.getUniqueId());
+        StoredDisguise active = Optional.ofNullable(sessions.get(player.getUniqueId())).map(PlayerSession::active).orElse(null);
         if (active == null || !player.isOnline()) {
             return;
         }
@@ -147,11 +144,11 @@ public final class DisguiseService {
     }
 
     private void rememberMob(Player target, EntityType type, MobDisguiseOptions options) {
-        remember(target, StoredDisguise.mob(type, options, originalsByPlayer.get(target.getUniqueId())));
+        remember(target, StoredDisguise.mob(type, options, originalOf(target.getUniqueId())));
     }
 
     private void remember(Player target, StoredDisguise disguise) {
-        activeByPlayer.put(target.getUniqueId(), disguise);
+        sessions.compute(target.getUniqueId(), (id, s) -> new PlayerSession(s == null ? null : s.original(), disguise));
         try {
             store.save(target, disguise);
         } catch (Exception ex) {
@@ -168,11 +165,11 @@ public final class DisguiseService {
     }
 
     private DisguiseResult undisguisePlayer(Player target) {
-        PlayerLookBackup original = originalsByPlayer.remove(target.getUniqueId());
+        PlayerSession session = sessions.remove(target.getUniqueId());
+        PlayerLookBackup original = session == null ? null : session.original();
         if (original == null) {
             return DisguiseResult.failure("Nothing to restore.");
         }
-        activeByPlayer.remove(target.getUniqueId());
         store.clear(target);
         if (mobDisguise.isMobDisguised(target.getUniqueId())) {
             mobDisguise.detach(target);
@@ -369,7 +366,7 @@ public final class DisguiseService {
                 mobDisguise.setSpoofedPlayerName(target.getUniqueId(), shown);
                 appearance.applyImpersonation(target, skin, shown);
                 mobDisguise.applyPlayerAppearance(target, options);
-                remember(target, StoredDisguise.player(skin, shown, options, originalsByPlayer.get(target.getUniqueId())));
+                remember(target, StoredDisguise.player(skin, shown, options, originalOf(target.getUniqueId())));
                 LOG.info(
                     "Applied disguise for {} as '{}' (skin source {})",
                     target.getUniqueId(),
@@ -394,18 +391,26 @@ public final class DisguiseService {
             mobDisguise.detach(target);
         }
 
-        PlayerLookBackup existing = originalsByPlayer.get(target.getUniqueId());
+        PlayerLookBackup existing = originalOf(target.getUniqueId());
         if (existing != null) {
             boolean resend = !(wasMob && mode == DisguiseSwitchMode.TO_MOB);
             appearance.restore(target, existing, resend);
             return;
         }
         PlayerLookBackup captured = appearance.capture(target);
-        originalsByPlayer.put(target.getUniqueId(), captured);
+        sessions.put(target.getUniqueId(), new PlayerSession(captured, null));
     }
 
     private enum DisguiseSwitchMode {
         TO_PLAYER,
         TO_MOB
+    }
+
+    private PlayerLookBackup originalOf(UUID playerId) {
+        PlayerSession session = sessions.get(playerId);
+        return session == null ? null : session.original();
+    }
+
+    private record PlayerSession(PlayerLookBackup original, StoredDisguise active) {
     }
 }
