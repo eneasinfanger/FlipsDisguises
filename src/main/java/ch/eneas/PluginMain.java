@@ -3,6 +3,7 @@ package ch.eneas;
 import ch.eneas.flips.loader.api.FlipsLoader;
 import ch.eneas.flips.loader.api.FlipsLoaderConfig.DebugCategory;
 import ch.eneas.flips.loader.api.Injectable;
+import ch.eneas.flipsdisguises.compat.ServerVersions;
 import com.github.retrooper.packetevents.PacketEvents;
 import io.github.retrooper.packetevents.factory.spigot.SpigotPacketEventsBuilder;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -17,6 +18,12 @@ public class PluginMain extends JavaPlugin {
 
     @Override
     public void onEnable() {
+        if (!ServerVersions.isSupported()) {
+            getLogger().severe("FlipsDisguises needs Minecraft " + ServerVersions.MINIMUM + " or newer, but this server runs "
+                + ServerVersions.current() + ". Disabling plugin.");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
         saveDefaultConfig();
         reloadConfig();
         try {

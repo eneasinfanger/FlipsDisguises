@@ -3,6 +3,7 @@ package ch.eneas.flipsdisguises.command.args.disgopts;
 import ch.eneas.flipsdisguises.disguise.domain.MobDisguiseOptions;
 import ch.eneas.flipsdisguises.disguise.meta.ArgType;
 import ch.eneas.flipsdisguises.disguise.meta.EntityCategory;
+import ch.eneas.flipsdisguises.disguise.meta.Since;
 import ch.eneas.flipsdisguises.disguise.meta.ValidFor;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -71,7 +72,8 @@ class MobDisguiseFlags {
             MobDisguiseOptionType.forArgType(argType.value()),
             makeSetter(lookup, optsField),
             allowedTypes,
-            allowedCategories
+            allowedCategories,
+            optsField.isAnnotationPresent(Since.class) ? optsField.getAnnotation(Since.class).value() : null
         );
     }
 

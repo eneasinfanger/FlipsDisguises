@@ -21,7 +21,7 @@
         <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
-            <version>1.21.10-R0.1-SNAPSHOT</version>
+            <version>1.20.6-R0.1-SNAPSHOT</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -113,6 +113,145 @@
                 <configuration>
                     <argLine>-Dnet.bytebuddy.experimental=true</argLine>
                 </configuration>
+            </plugin>
+            <!--
+                Fetches every Paper API version the plugin must run on, for ApiCompatibilityTest. That test checks
+                that each Bukkit/Paper member the compiled plugin references exists in each of these versions, so
+                a change that only works against the 1.20.6 API we compile with fails the build instead of a server.
+                To support a newer server, add its paper-api here (the file name must be paper-api-<version>.jar).
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.7.0</version>
+                <executions>
+                    <execution>
+                        <id>fetch-compat-apis</id>
+                        <phase>process-test-resources</phase>
+                        <goals>
+                            <goal>copy</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>io.papermc.paper</groupId>
+                                    <artifactId>paper-api</artifactId>
+                                    <version>1.20.6-R0.1-SNAPSHOT</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/paper</outputDirectory>
+                                    <destFileName>paper-api-1.20.6.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>io.papermc.paper</groupId>
+                                    <artifactId>paper-api</artifactId>
+                                    <version>1.21.1-R0.1-SNAPSHOT</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/paper</outputDirectory>
+                                    <destFileName>paper-api-1.21.1.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>io.papermc.paper</groupId>
+                                    <artifactId>paper-api</artifactId>
+                                    <version>1.21.4-R0.1-SNAPSHOT</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/paper</outputDirectory>
+                                    <destFileName>paper-api-1.21.4.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>io.papermc.paper</groupId>
+                                    <artifactId>paper-api</artifactId>
+                                    <version>1.21.6-R0.1-SNAPSHOT</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/paper</outputDirectory>
+                                    <destFileName>paper-api-1.21.6.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>io.papermc.paper</groupId>
+                                    <artifactId>paper-api</artifactId>
+                                    <version>1.21.10-R0.1-SNAPSHOT</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/paper</outputDirectory>
+                                    <destFileName>paper-api-1.21.10.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>io.papermc.paper</groupId>
+                                    <artifactId>paper-api</artifactId>
+                                    <version>1.21.11-R0.1-SNAPSHOT</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/paper</outputDirectory>
+                                    <destFileName>paper-api-1.21.11.jar</destFileName>
+                                </artifactItem>
+                                <!-- One recent Adventure shared by all of the above, so the newer APIs can link. -->
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-api</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-key</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-text-minimessage</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-text-serializer-gson</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-text-serializer-json</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-text-serializer-plain</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-text-serializer-legacy</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-text-serializer-commons</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>adventure-text-logger-slf4j</artifactId>
+                                    <version>4.25.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>examination-api</artifactId>
+                                    <version>1.3.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>examination-string</artifactId>
+                                    <version>1.3.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>net.kyori</groupId>
+                                    <artifactId>option</artifactId>
+                                    <version>1.1.0</version>
+                                    <outputDirectory>${project.build.directory}/compat-apis/libs</outputDirectory>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

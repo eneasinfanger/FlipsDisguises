@@ -4,10 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-FlipsDisguises is a Paper (Minecraft 1.21.10, Java 21) plugin that lets players be disguised either as
+FlipsDisguises is a Paper (Minecraft 1.20.5 and newer, Java 21) plugin that lets players be disguised either as
 another player's skin, or as a mob via raw packet rewriting. It exposes both in-game commands and a
-programmatic API for other plugins. Although a Git repository is connected, its history is not useful, 
-so you must not read commit history, check the repository status, or commit any changes.
+programmatic API for other plugins.
 
 ## Build & Test
 
@@ -51,6 +50,33 @@ ch.eneas.flipsdisguises/
   plugin/           — FlipsLoader-managed services: SyncTaskRunner port + PaperSyncTaskRunner, ApiRegistrationService,
                       PacketEventsMobHookService
 ```
+
+### Multi-version support — one jar
+
+One jar runs on every server from 1.20.5 up. It is compiled against `paper-api` 1.20.6 (Paper never published a
+1.20.5 API), so the compiler rejects anything newer. `PluginMain` disables the plugin with a clear message below
+`ServerVersions.MINIMUM`. Rules that keep it that way:
+
+- **Never put a Bukkit type that changed shape in a signature or field** (`Cat.Type`, `Cow.Variant`, `Wolf.Variant`,
+  `Villager.Profession`, ... were enums, classes and interfaces at different times; a mismatch is a runtime
+  `IncompatibleClassChangeError`). Variants and professions are `net.kyori.adventure.key.Key`; the known values live in
+  `VariantKeys`. Only stable enums (`DyeColor`, `Pose`, `Horse.Color`, `Axolotl.Variant`) may appear directly.
+- **Option that only exists on newer servers:** annotate the `MobDisguiseOptions` field with `@Since("x.y.z")`. The
+  command flag disappears on older servers, and the metadata builder guards the write with
+  `ServerVersions.atLeast(...)`.
+- **Event that only exists on newer servers:** don't write an `@EventHandler` for it (a missing event class breaks the
+  whole listener). Register it by name through `OptionalEvents.register(...)` and give older servers a fallback
+  (see `PacketMobDisguisePort.registerVersionDependentEvents`).
+- **Metadata:** mob indices are the same on every supported version; only the player ("avatar") indices moved, at
+  1.21.9, and are looked up through `avatarMainHandIndex()` / `avatarSkinPartsIndex()`. Before writing a data type that
+  only newer *clients* know, go through `addIfWritable` (an unknown type is written as id -1 and disconnects the client).
+- **Tests:** set the version with `ServerVersions.overrideForTesting(...)`; reset it in `@AfterEach`.
+- **`ApiCompatibilityTest` runs on every `mvn test`/`package`** and fails the build if any Bukkit/Paper/Adventure
+  member the compiled plugin references is missing, or changed between class and interface, on any of the Paper APIs
+  listed in the pom's `fetch-compat-apis` execution (1.20.6, 1.21.1, 1.21.4, 1.21.6, 1.21.10, 1.21.11). Its failure
+  message names the member and the versions. **To support a newer server, add its `paper-api` there** (destFileName
+  `paper-api-<version>.jar`). It needs network on the first build to download those jars. It can't catch a changed
+  *behaviour* of an API that still exists, only missing or reshaped members.
 
 ### Dependency injection — FlipsLoader
 

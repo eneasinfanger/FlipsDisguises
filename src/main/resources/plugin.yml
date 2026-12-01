@@ -1,7 +1,7 @@
 name: FlipsDisguises
 version: '${project.version}'
 main: ch.eneas.PluginMain
-api-version: '1.21'
+api-version: '1.20'
 description: Player skin disguises with a small programmatic API.
 softdepend:
   - ProtocolSupport

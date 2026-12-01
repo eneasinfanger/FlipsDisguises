@@ -1,45 +1,44 @@
 package ch.eneas.flipsdisguises.command.args;
 
-import io.papermc.paper.registry.RegistryKey;
+import ch.eneas.flipsdisguises.disguise.meta.VariantKeys;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.bukkit.entity.*;
 
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class VariantArgument {
-    public static class CowVariant extends RegistryArgument<Cow.Variant> {
+    public static class CowVariant extends KeyChoiceArgument {
         public CowVariant(String nodeName) {
-            super(nodeName, RegistryKey.COW_VARIANT);
+            super(nodeName, VariantKeys.COW);
         }
     }
 
-    public static class CatVariant extends RegistryArgument<Cat.Type> {
+    public static class CatVariant extends KeyChoiceArgument {
         public CatVariant(String nodeName) {
-            super(nodeName, RegistryKey.CAT_VARIANT);
+            super(nodeName, VariantKeys.CAT);
         }
     }
 
-    public static class FrogVariant extends RegistryArgument<Frog.Variant> {
+    public static class FrogVariant extends KeyChoiceArgument {
         public FrogVariant(String nodeName) {
-            super(nodeName, RegistryKey.FROG_VARIANT);
+            super(nodeName, VariantKeys.FROG);
         }
     }
 
-    public static class PigVariant extends RegistryArgument<Pig.Variant> {
+    public static class PigVariant extends KeyChoiceArgument {
         public PigVariant(String nodeName) {
-            super(nodeName, RegistryKey.PIG_VARIANT);
+            super(nodeName, VariantKeys.PIG);
         }
     }
 
-    public static class ChickenVariant extends RegistryArgument<Chicken.Variant> {
+    public static class ChickenVariant extends KeyChoiceArgument {
         public ChickenVariant(String nodeName) {
-            super(nodeName, RegistryKey.CHICKEN_VARIANT);
+            super(nodeName, VariantKeys.CHICKEN);
         }
     }
 
-    public static class WolfVariant extends RegistryArgument<Wolf.Variant> {
+    public static class WolfVariant extends KeyChoiceArgument {
         public WolfVariant(String nodeName) {
-            super(nodeName, RegistryKey.WOLF_VARIANT);
+            super(nodeName, VariantKeys.WOLF);
         }
     }
 }

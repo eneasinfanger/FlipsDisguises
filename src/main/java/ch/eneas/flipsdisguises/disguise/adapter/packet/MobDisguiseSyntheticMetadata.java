@@ -1,7 +1,9 @@
 package ch.eneas.flipsdisguises.disguise.adapter.packet;
 
+import ch.eneas.flipsdisguises.compat.ServerVersions;
 import ch.eneas.flipsdisguises.disguise.domain.MobDisguiseOptions;
 import ch.eneas.flipsdisguises.disguise.domain.PlayerDisguiseOptions;
+import ch.eneas.flipsdisguises.disguise.meta.VariantKeys;
 import com.github.retrooper.packetevents.protocol.player.HumanoidArm;
 import com.github.retrooper.packetevents.protocol.entity.axolotl.AxolotlVariant;
 import com.github.retrooper.packetevents.protocol.entity.axolotl.AxolotlVariants;
@@ -12,6 +14,7 @@ import com.github.retrooper.packetevents.protocol.entity.chicken.ChickenVariants
 import com.github.retrooper.packetevents.protocol.entity.cow.CowVariant;
 import com.github.retrooper.packetevents.protocol.entity.cow.CowVariants;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
+import com.github.retrooper.packetevents.protocol.entity.data.EntityDataType;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
 import com.github.retrooper.packetevents.protocol.entity.frog.FrogVariant;
 import com.github.retrooper.packetevents.protocol.entity.frog.FrogVariants;
@@ -31,11 +34,9 @@ import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import net.kyori.adventure.util.TriState;
 import org.bukkit.DyeColor;
 import org.bukkit.entity.Ageable;
-import org.bukkit.entity.Cow;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Horse;
 import org.bukkit.entity.Pose;
-import org.bukkit.util.OldEnum;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -66,9 +67,41 @@ public final class MobDisguiseSyntheticMetadata {
     private static final int IDX_ZOMBIE_VILLAGER_DATA = 20;
     private static final int IDX_HORSE_FLAGS = 17;
     private static final int IDX_HORSE_TYPE_VARIANT = 18;
-    // Avatar (player) indices since 1.21.9: main arm first, then the displayed skin layers.
-    private static final int IDX_AVATAR_MAIN_HAND = 15;
-    private static final int IDX_AVATAR_SKIN_PARTS = 16;
+    // The player indices moved in 1.21.9, when the shared "avatar" base class was introduced.
+    private static final String AVATAR_LAYOUT_SINCE = "1.21.9";
+    private static final String BABY_VARIANTS_SINCE = "1.21.5";
+
+    /** Main hand and skin-layer indices of a player entity on this server version. */
+    private record AvatarIndices(int mainHand, int skinParts) {
+        static AvatarIndices forCurrentServer() {
+            // 1.21.9+: main arm first, then the skin layers. Before: absorption, score, skin layers, main arm.
+            return ServerVersions.atLeast(AVATAR_LAYOUT_SINCE) ? new AvatarIndices(15, 16) : new AvatarIndices(18, 17);
+        }
+    }
+
+    private static volatile AvatarIndices avatarIndices;
+
+    private static AvatarIndices avatar() {
+        AvatarIndices a = avatarIndices;
+        if (a == null) {
+            a = AvatarIndices.forCurrentServer();
+            avatarIndices = a;
+        }
+        return a;
+    }
+
+    /** Forgets the cached indices so they are derived again from {@link ServerVersions} (tests only). */
+    static void resetLayoutForTesting() {
+        avatarIndices = null;
+    }
+
+    static int avatarMainHandIndex() {
+        return avatar().mainHand();
+    }
+
+    static int avatarSkinPartsIndex() {
+        return avatar().skinParts();
+    }
 
     private MobDisguiseSyntheticMetadata() {
     }
@@ -104,18 +137,12 @@ public final class MobDisguiseSyntheticMetadata {
             byte wool = sheepWoolByte(opts);
             list.add(new EntityData<>(IDX_SHEEP_WOOL, EntityDataTypes.BYTE, wool));
         }
-        if (mob == EntityType.COW && opts.cowVariant() != null) {
-            CowVariant cvv = bukkitCowVariant(opts.cowVariant());
-            if (cvv != null) {
-                list.add(new EntityData<>(IDX_COW_VARIANT, EntityDataTypes.COW_VARIANT, cvv));
-            }
+        if (mob == EntityType.COW && opts.cowVariant() != null && ServerVersions.atLeast(BABY_VARIANTS_SINCE)) {
+            addIfWritable(list, cv, IDX_COW_VARIANT, EntityDataTypes.COW_VARIANT, resolveCow(VariantKeys.path(opts.cowVariant())));
         }
         if (mob == EntityType.CAT) {
             if (opts.catVariant() != null) {
-                CatVariant cat = resolveCat(oldEnumName(opts.catVariant()));
-                if (cat != null) {
-                    list.add(new EntityData<>(IDX_CAT_VARIANT, EntityDataTypes.TYPED_CAT_VARIANT, cat));
-                }
+                addIfWritable(list, cv, IDX_CAT_VARIANT, EntityDataTypes.TYPED_CAT_VARIANT, resolveCat(VariantKeys.path(opts.catVariant())));
             }
             if (opts.color() != null) {
                 list.add(new EntityData<>(IDX_CAT_COLLAR, EntityDataTypes.BYTE, (byte) (opts.color().ordinal() & 0x0F)));
@@ -123,10 +150,7 @@ public final class MobDisguiseSyntheticMetadata {
         }
         if (mob == EntityType.WOLF) {
             if (opts.wolfVariant() != null) {
-                WolfVariant wv = resolveWolf(registryPathUpper(opts.wolfVariant()));
-                if (wv != null) {
-                    list.add(new EntityData<>(IDX_WOLF_VARIANT, EntityDataTypes.TYPED_WOLF_VARIANT, wv));
-                }
+                addIfWritable(list, cv, IDX_WOLF_VARIANT, EntityDataTypes.TYPED_WOLF_VARIANT, resolveWolf(VariantKeys.path(opts.wolfVariant())));
             }
             if (opts.color() != null) {
                 list.add(new EntityData<>(IDX_WOLF_COLLAR, EntityDataTypes.BYTE, (byte) (opts.color().ordinal() & 0x0F)));
@@ -139,22 +163,13 @@ public final class MobDisguiseSyntheticMetadata {
             }
         }
         if (mob == EntityType.FROG && opts.frogVariant() != null) {
-            FrogVariant fv = resolveFrog(registryPathUpper(opts.frogVariant()));
-            if (fv != null) {
-                list.add(new EntityData<>(IDX_FROG_VARIANT, EntityDataTypes.TYPED_FROG_VARIANT, fv));
-            }
+            addIfWritable(list, cv, IDX_FROG_VARIANT, EntityDataTypes.TYPED_FROG_VARIANT, resolveFrog(VariantKeys.path(opts.frogVariant())));
         }
-        if (mob == EntityType.CHICKEN && opts.chickenVariant() != null) {
-            ChickenVariant ch = resolveChicken(registryPathUpper(opts.chickenVariant()));
-            if (ch != null) {
-                list.add(new EntityData<>(IDX_CHICKEN_VARIANT, EntityDataTypes.CHICKEN_VARIANT, ch));
-            }
+        if (mob == EntityType.CHICKEN && opts.chickenVariant() != null && ServerVersions.atLeast(BABY_VARIANTS_SINCE)) {
+            addIfWritable(list, cv, IDX_CHICKEN_VARIANT, EntityDataTypes.CHICKEN_VARIANT, resolveChicken(VariantKeys.path(opts.chickenVariant())));
         }
-        if (mob == EntityType.PIG && opts.pigVariant() != null) {
-            PigVariant pv = resolvePig(registryPathUpper(opts.pigVariant()));
-            if (pv != null) {
-                list.add(new EntityData<>(IDX_PIG_VARIANT, EntityDataTypes.PIG_VARIANT, pv));
-            }
+        if (mob == EntityType.PIG && opts.pigVariant() != null && ServerVersions.atLeast(BABY_VARIANTS_SINCE)) {
+            addIfWritable(list, cv, IDX_PIG_VARIANT, EntityDataTypes.PIG_VARIANT, resolvePig(VariantKeys.path(opts.pigVariant())));
         }
         if (mob == EntityType.CREEPER && opts.charged() != null) {
             list.add(new EntityData<>(IDX_CREEPER_POWERED, EntityDataTypes.BOOLEAN, opts.charged()));
@@ -189,6 +204,8 @@ public final class MobDisguiseSyntheticMetadata {
      */
     public static List<EntityData<?>> patchPlayerMetadata(List<EntityData<?>> data, PlayerDisguiseOptions o) {
         List<EntityData<?>> out = new ArrayList<>(data.size());
+        int mainHandIdx = avatarMainHandIndex();
+        int skinPartsIdx = avatarSkinPartsIndex();
         boolean changed = false;
         for (EntityData<?> entry : data) {
             EntityData<?> replacement = null;
@@ -210,20 +227,20 @@ public final class MobDisguiseSyntheticMetadata {
                         replacement = new EntityData<>(IDX_POSE, EntityDataTypes.ENTITY_POSE, bukkitPoseToPe(pose));
                     }
                 }
-                case IDX_AVATAR_MAIN_HAND -> {
-                    if (o.leftHanded() != null) {
-                        // Keep whichever type the server used for this entry.
-                        replacement = value instanceof HumanoidArm
-                            ? new EntityData<>(IDX_AVATAR_MAIN_HAND, EntityDataTypes.HUMANOID_ARM, mainHand(o))
-                            : new EntityData<>(IDX_AVATAR_MAIN_HAND, EntityDataTypes.BYTE, (byte) mainHand(o).getId());
-                    }
-                }
-                case IDX_AVATAR_SKIN_PARTS -> {
-                    if (o.hasSkinPartOverrides() && value instanceof Byte b) {
-                        replacement = new EntityData<>(IDX_AVATAR_SKIN_PARTS, EntityDataTypes.BYTE, o.applyToSkinParts(b & 0xFF));
-                    }
-                }
                 default -> {
+                    // The avatar indices depend on the server version, so they can't be switch labels.
+                    if (entry.getIndex() == mainHandIdx) {
+                        if (o.leftHanded() != null) {
+                            // Keep whichever type the server used for this entry.
+                            replacement = value instanceof HumanoidArm
+                                ? new EntityData<>(mainHandIdx, EntityDataTypes.HUMANOID_ARM, mainHand(o))
+                                : new EntityData<>(mainHandIdx, EntityDataTypes.BYTE, (byte) mainHand(o).getId());
+                        }
+                    } else if (entry.getIndex() == skinPartsIdx) {
+                        if (o.hasSkinPartOverrides() && value instanceof Byte b) {
+                            replacement = new EntityData<>(skinPartsIdx, EntityDataTypes.BYTE, o.applyToSkinParts(b & 0xFF));
+                        }
+                    }
                 }
             }
             changed |= replacement != null;
@@ -252,7 +269,7 @@ public final class MobDisguiseSyntheticMetadata {
             list.add(mainHandEntry(cv, o));
         }
         if (o.hasSkinPartOverrides()) {
-            list.add(new EntityData<>(IDX_AVATAR_SKIN_PARTS, EntityDataTypes.BYTE, o.skinPartsMask()));
+            list.add(new EntityData<>(avatarSkinPartsIndex(), EntityDataTypes.BYTE, o.skinPartsMask()));
         }
         return list;
     }
@@ -271,17 +288,13 @@ public final class MobDisguiseSyntheticMetadata {
      */
     private static EntityData<?> mainHandEntry(ClientVersion cv, PlayerDisguiseOptions o) {
         if (hasHumanoidArmType(cv)) {
-            return new EntityData<>(IDX_AVATAR_MAIN_HAND, EntityDataTypes.HUMANOID_ARM, mainHand(o));
+            return new EntityData<>(avatarMainHandIndex(), EntityDataTypes.HUMANOID_ARM, mainHand(o));
         }
-        return new EntityData<>(IDX_AVATAR_MAIN_HAND, EntityDataTypes.BYTE, (byte) mainHand(o).getId());
+        return new EntityData<>(avatarMainHandIndex(), EntityDataTypes.BYTE, (byte) mainHand(o).getId());
     }
 
     private static boolean hasHumanoidArmType(ClientVersion cv) {
-        try {
-            return EntityDataTypes.HUMANOID_ARM.getId(cv) >= 0;
-        } catch (RuntimeException ex) {
-            return false;
-        }
+        return isWritable(cv, EntityDataTypes.HUMANOID_ARM);
     }
 
     /**
@@ -311,7 +324,7 @@ public final class MobDisguiseSyntheticMetadata {
             list.add(new EntityData<>(IDX_POSE, EntityDataTypes.ENTITY_POSE, bukkitPoseToPe(pose)));
         }
         list.add(mainHandEntry(cv, opts));
-        list.add(new EntityData<>(IDX_AVATAR_SKIN_PARTS, EntityDataTypes.BYTE, opts.skinPartsMask()));
+        list.add(new EntityData<>(avatarSkinPartsIndex(), EntityDataTypes.BYTE, opts.skinPartsMask()));
         return list;
     }
 
@@ -346,14 +359,14 @@ public final class MobDisguiseSyntheticMetadata {
     private static VillagerData villagerData(MobDisguiseOptions o) {
         VillagerType vt = VillagerTypes.PLAINS;
         if (o.villagerType() != null) {
-            VillagerType t = VillagerTypes.getByName(o.villagerType().getKey().toString());
+            VillagerType t = VillagerTypes.getByName(o.villagerType().asString());
             if (t != null) {
                 vt = t;
             }
         }
         VillagerProfession vp = VillagerProfessions.NONE;
         if (o.profession() != null) {
-            VillagerProfession p = VillagerProfessions.getByName(o.profession().getKey().toString());
+            VillagerProfession p = VillagerProfessions.getByName(o.profession().asString());
             if (p != null) {
                 vp = p;
             }
@@ -404,19 +417,27 @@ public final class MobDisguiseSyntheticMetadata {
             case SLIDING -> EntityPose.SLIDING;
             case SHOOTING -> EntityPose.SHOOTING;
             case INHALING -> EntityPose.INHALING;
+            // A pose added by a newer server than the one this was built against.
+            default -> EntityPose.STANDING;
         };
     }
 
-    private static String oldEnumName(OldEnum<?> e) {
-        return e.name();
+    /**
+     * Adds a metadata entry only if the client's protocol has an id for its data type. Writing a type the client
+     * does not know makes PacketEvents emit id -1, which disconnects the client.
+     */
+    private static <T> void addIfWritable(List<EntityData<?>> list, ClientVersion cv, int index, EntityDataType<T> type, T value) {
+        if (value != null && isWritable(cv, type)) {
+            list.add(new EntityData<>(index, type, value));
+        }
     }
 
-    private static String registryPathUpper(org.bukkit.Keyed k) {
-        return k.getKey().getKey().toUpperCase(Locale.ROOT).replace('-', '_');
-    }
-
-    private static CowVariant bukkitCowVariant(Cow.Variant v) {
-        return resolveCow(registryPathUpper(v));
+    private static boolean isWritable(ClientVersion cv, EntityDataType<?> type) {
+        try {
+            return type.getId(cv) >= 0;
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     private static CowVariant resolveCow(String u) {

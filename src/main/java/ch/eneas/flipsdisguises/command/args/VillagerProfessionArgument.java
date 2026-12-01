@@ -1,10 +1,9 @@
 package ch.eneas.flipsdisguises.command.args;
 
-import org.bukkit.Registry;
-import org.bukkit.entity.Villager;
+import ch.eneas.flipsdisguises.disguise.meta.VariantKeys;
 
-public class VillagerProfessionArgument extends RegistryArgument<Villager.Profession> {
+public class VillagerProfessionArgument extends KeyChoiceArgument {
     public VillagerProfessionArgument(String nodeName) {
-        super(nodeName, Registry.VILLAGER_PROFESSION);
+        super(nodeName, VariantKeys.VILLAGER_PROFESSION);
     }
 }

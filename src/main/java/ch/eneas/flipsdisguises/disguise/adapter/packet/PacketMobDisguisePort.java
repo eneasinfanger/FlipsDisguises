@@ -74,9 +74,10 @@ import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientIn
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerPosition;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerPositionAndRotation;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerRotation;
-import io.papermc.paper.event.entity.EntityEquipmentChangedEvent;
-import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import io.papermc.paper.event.player.PlayerTrackEntityEvent;
+import ch.eneas.flipsdisguises.compat.OptionalEvents;
+import org.bukkit.event.entity.EntityEvent;
+import org.bukkit.event.player.PlayerEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.slf4j.Logger;
@@ -241,6 +242,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     private volatile Map<UUID, SoundAnchor> soundAnchors = Map.of();
     private final Map<String, Boolean> soundExistsCache = new ConcurrentHashMap<>();
     private volatile BukkitTask soundAnchorTask;
+    private volatile BukkitTask equipmentPollTask;
 
     /** @param realPrefix sound id prefix of the real entity, e.g. {@code entity.player} */
     private record SoundAnchor(double x, double y, double z, String realPrefix, EntityType disguise) {
@@ -257,6 +259,27 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         }
         packetHandle = PacketEvents.getAPI().getEventManager().registerListener(this, PacketListenerPriority.NORMAL);
         soundAnchorTask = plugin.getServer().getScheduler().runTaskTimer(plugin, this::snapshotSoundAnchors, 1L, 1L);
+        registerVersionDependentEvents();
+    }
+
+    /** Events that only newer servers have; older ones get a fallback instead of a failing listener. */
+    private void registerVersionDependentEvents() {
+        // Disguises sent while the joining client was still on the loading screen may have been dropped.
+        OptionalEvents.register(plugin, "io.papermc.paper.event.player.PlayerClientLoadedWorldEvent",
+            EventPriority.MONITOR, false, e -> {
+                if (e instanceof PlayerEvent pe) {
+                    scheduleObserverHeal(pe.getPlayer().getUniqueId());
+                }
+            });
+        boolean hasEquipmentEvent = OptionalEvents.register(plugin, "io.papermc.paper.event.entity.EntityEquipmentChangedEvent",
+            EventPriority.MONITOR, true, e -> {
+                if (e instanceof EntityEvent ee && ee.getEntity() instanceof LivingEntity le) {
+                    onEquipmentChanged(le);
+                }
+            });
+        if (!hasEquipmentEvent) {
+            equipmentPollTask = plugin.getServer().getScheduler().runTaskTimer(plugin, this::pollEquipment, 5L, 5L);
+        }
     }
 
     public void unregisterPacketListener() {
@@ -267,6 +290,10 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         if (soundAnchorTask != null) {
             soundAnchorTask.cancel();
             soundAnchorTask = null;
+        }
+        if (equipmentPollTask != null) {
+            equipmentPollTask.cancel();
+            equipmentPollTask = null;
         }
         soundAnchors = Map.of();
     }
@@ -559,12 +586,6 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         });
     }
 
-    /** Disguises sent while the joining client was still on the loading screen may have been dropped. */
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onClientLoaded(PlayerClientLoadedWorldEvent event) {
-        scheduleObserverHeal(event.getPlayer().getUniqueId());
-    }
-
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onObserverTeleport(PlayerTeleportEvent event) {
         scheduleObserverHeal(event.getPlayer().getUniqueId());
@@ -598,7 +619,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             if (!(entity instanceof LivingEntity disguised)
                 || !disguised.isValid()
                 || disguised.getWorld() != observer.getWorld()
-                || !disguised.isTrackedBy(observer)) {
+                || !disguised.getTrackedBy().contains(observer)) {
                 continue;
             }
             sendExplicitMobDisguiseSpawn(
@@ -663,11 +684,26 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         return new SoundAnchor(entity.getX(), entity.getY(), entity.getZ(), prefix, disguise);
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onEntityEquipmentChanged(EntityEquipmentChangedEvent event) {
-        LivingEntity le = event.getEntity();
+    /**
+     * Fires through {@link OptionalEvents} where the server has {@code EntityEquipmentChangedEvent}; elsewhere
+     * {@link #pollEquipment()} covers the same ground.
+     */
+    private void onEquipmentChanged(LivingEntity le) {
         if (mobTypeByEntityUuid.containsKey(le.getUniqueId())) {
             refreshEquipmentPeFromBukkit(le);
+        }
+    }
+
+    /** Fallback for servers without the equipment-changed event: re-reads disguised entities and applies real changes. */
+    private void pollEquipment() {
+        for (UUID id : mobTypeByEntityUuid.keySet()) {
+            Entity e = plugin.getServer().getEntity(id);
+            if (e instanceof LivingEntity le && le.isValid()) {
+                EnumMap<EquipmentSlot, ItemStack> now = readEquipmentPe(le);
+                if (!now.equals(equipmentPeByEntityUuid.get(id))) {
+                    refreshEquipmentPeFromBukkit(le);
+                }
+            }
         }
     }
 
@@ -1807,6 +1843,12 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
         if (!mobTypeByEntityUuid.containsKey(subject.getUniqueId())) {
             return;
         }
+        EnumMap<EquipmentSlot, ItemStack> m = readEquipmentPe(subject);
+        equipmentPeByEntityUuid.put(subject.getUniqueId(), m);
+        syncDecoyEquipment(subject.getUniqueId(), m);
+    }
+
+    private EnumMap<EquipmentSlot, ItemStack> readEquipmentPe(LivingEntity subject) {
         EntityEquipment be = subject.getEquipment();
         EnumMap<EquipmentSlot, ItemStack> m = new EnumMap<>(EquipmentSlot.class);
         if (be == null) {
@@ -1821,8 +1863,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
             m.put(EquipmentSlot.CHEST_PLATE, peItem(be.getChestplate()));
             m.put(EquipmentSlot.HELMET, peItem(be.getHelmet()));
         }
-        equipmentPeByEntityUuid.put(subject.getUniqueId(), m);
-        syncDecoyEquipment(subject.getUniqueId(), m);
+        return m;
     }
 
     /** The decoy only exists client-side, so it gets no vanilla equipment broadcasts and must be updated by hand. */

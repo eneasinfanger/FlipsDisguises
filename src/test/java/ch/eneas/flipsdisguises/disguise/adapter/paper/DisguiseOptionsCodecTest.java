@@ -1,8 +1,12 @@
 package ch.eneas.flipsdisguises.disguise.adapter.paper;
 
+import ch.eneas.flipsdisguises.disguise.domain.MobDisguiseOptions;
 import ch.eneas.flipsdisguises.disguise.domain.PlayerDisguiseOptions;
+import com.google.gson.JsonObject;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
+import org.bukkit.entity.Axolotl;
 import org.bukkit.entity.Pose;
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +36,39 @@ class DisguiseOptionsCodecTest {
         assertEquals(true, read.leftHanded());
         assertEquals(false, read.cape());
         assertNull(read.silent());
+    }
+
+    @Test
+    void mobVariantsRoundTripAsKeys() {
+        MobDisguiseOptions options = MobDisguiseOptions.DEFAULT
+            .withCatVariant(Key.key("minecraft:calico"))
+            .withWolfVariant(Key.key("minecraft:ashen"))
+            .withProfession(Key.key("minecraft:farmer"))
+            .withVillagerType(Key.key("minecraft:desert"))
+            .withBaby(true);
+
+        JsonObject json = DisguiseOptionsCodec.toJson(options);
+        MobDisguiseOptions read = DisguiseOptionsCodec.mobFromJson(json);
+
+        assertEquals(Key.key("minecraft:calico"), read.catVariant());
+        assertEquals(Key.key("minecraft:ashen"), read.wolfVariant());
+        assertEquals(Key.key("minecraft:farmer"), read.profession());
+        assertEquals(Key.key("minecraft:desert"), read.villagerType());
+        assertEquals(true, read.baby());
+        assertNull(read.cowVariant());
+    }
+
+    /** Saved disguises from before variants became keys stored the same {@code namespace:value} string. */
+    @Test
+    void storedKeyStringsFromEarlierVersionsStillLoad() {
+        JsonObject json = new JsonObject();
+        json.addProperty("pigVariant", "minecraft:cold");
+        json.addProperty("axolotlVariant", "LUCY");
+
+        MobDisguiseOptions read = DisguiseOptionsCodec.mobFromJson(json);
+
+        assertEquals(Key.key("minecraft:cold"), read.pigVariant());
+        assertEquals(Axolotl.Variant.LUCY, read.axolotlVariant());
     }
 
     @Test

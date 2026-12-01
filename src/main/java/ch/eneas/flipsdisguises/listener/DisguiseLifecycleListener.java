@@ -6,13 +6,14 @@ import ch.eneas.flips.loader.api.Injectable;
 import ch.eneas.flipsdisguises.command.CommandRateLimiter;
 import ch.eneas.flipsdisguises.disguise.application.DisguiseService;
 import ch.eneas.flipsdisguises.disguise.port.MobDisguisePort;
+import ch.eneas.flipsdisguises.compat.OptionalEvents;
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
-import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
@@ -45,6 +46,7 @@ public final class DisguiseLifecycleListener implements Listener {
         this.disguiseService = disguiseService;
         this.mobDisguise = mobDisguise;
         this.rateLimiter = rateLimiter;
+        registerClientLoadedEvent();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -58,10 +60,15 @@ public final class DisguiseLifecycleListener implements Listener {
     /**
      * Packets sent while the client is still on the loading screen (the decoy, the self-invisibility flag) can be
      * lost, which leaves the rejoining player invisible to themselves. Wait until the client reports the world loaded.
+     * Only newer servers have that event; on older ones {@link #RESTORE_FALLBACK_DELAY_TICKS} does the restore.
      */
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onClientLoaded(PlayerClientLoadedWorldEvent event) {
-        scheduleRestore(event.getPlayer().getUniqueId(), RESTORE_DELAY_TICKS);
+    private void registerClientLoadedEvent() {
+        OptionalEvents.register(plugin, "io.papermc.paper.event.player.PlayerClientLoadedWorldEvent",
+            EventPriority.MONITOR, false, e -> {
+                if (e instanceof PlayerEvent pe) {
+                    scheduleRestore(pe.getPlayer().getUniqueId(), RESTORE_DELAY_TICKS);
+                }
+            });
     }
 
     private void scheduleRestore(UUID id, long delayTicks) {

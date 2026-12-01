@@ -1,10 +1,9 @@
 package ch.eneas.flipsdisguises.command.args;
 
-import org.bukkit.Registry;
-import org.bukkit.entity.Villager;
+import ch.eneas.flipsdisguises.disguise.meta.VariantKeys;
 
-public class VillagerTypeArgument extends RegistryArgument<Villager.Type> {
+public class VillagerTypeArgument extends KeyChoiceArgument {
     public VillagerTypeArgument(String nodeName) {
-        super(nodeName, Registry.VILLAGER_TYPE);
+        super(nodeName, VariantKeys.VILLAGER_TYPE);
     }
 }

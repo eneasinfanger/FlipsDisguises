@@ -2,12 +2,14 @@ package ch.eneas.flipsdisguises.disguise.domain;
 
 import ch.eneas.flipsdisguises.command.args.*;
 import ch.eneas.flipsdisguises.disguise.meta.ArgType;
+import ch.eneas.flipsdisguises.disguise.meta.Since;
 import ch.eneas.flipsdisguises.disguise.meta.ValidFor;
 import dev.jorel.commandapi.arguments.BooleanArgument;
 import dev.jorel.commandapi.arguments.ChatComponentArgument;
 import dev.jorel.commandapi.arguments.IntegerArgument;
 import lombok.*;
 import lombok.experimental.Accessors;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
 import org.bukkit.DyeColor;
@@ -57,12 +59,14 @@ public class MobDisguiseOptions {
     @ValidFor(EntityType.AXOLOTL)
     @ArgType(AxolotlVariantArgument.class)
     private Axolotl.Variant axolotlVariant;
+    /** Villager profession key, e.g. {@code minecraft:farmer}. */
     @ValidFor({EntityType.VILLAGER, EntityType.ZOMBIE_VILLAGER})
     @ArgType(VillagerProfessionArgument.class)
-    private Villager.Profession profession;
+    private Key profession;
+    /** Villager biome type key, e.g. {@code minecraft:desert}. */
     @ValidFor({EntityType.VILLAGER, EntityType.ZOMBIE_VILLAGER})
     @ArgType(VillagerTypeArgument.class)
-    private Villager.Type villagerType;
+    private Key villagerType;
     @ValidFor(EntityType.SHEEP)
     @ArgType(BooleanArgument.class)
     private Boolean sheared;
@@ -87,24 +91,28 @@ public class MobDisguiseOptions {
     @ValidFor(EntityType.HORSE)
     @ArgType(HorseStyleArgument.class)
     private Horse.Style horseStyle;
+    // Variants are namespaced keys (see VariantKeys), not Bukkit types, so one jar works on every server version.
+    @Since("1.21.5")
     @ValidFor(EntityType.COW)
     @ArgType(VariantArgument.CowVariant.class)
-    private Cow.Variant cowVariant;
+    private Key cowVariant;
     @ValidFor(EntityType.CAT)
     @ArgType(VariantArgument.CatVariant.class)
-    private Cat.Type catVariant;
+    private Key catVariant;
     @ValidFor(EntityType.FROG)
     @ArgType(VariantArgument.FrogVariant.class)
-    private Frog.Variant frogVariant;
+    private Key frogVariant;
+    @Since("1.21.5")
     @ValidFor(EntityType.PIG)
     @ArgType(VariantArgument.PigVariant.class)
-    private Pig.Variant pigVariant;
+    private Key pigVariant;
+    @Since("1.21.5")
     @ValidFor(EntityType.CHICKEN)
     @ArgType(VariantArgument.ChickenVariant.class)
-    private Chicken.Variant chickenVariant;
+    private Key chickenVariant;
     @ValidFor(EntityType.WOLF)
     @ArgType(VariantArgument.WolfVariant.class)
-    private Wolf.Variant wolfVariant;
+    private Key wolfVariant;
 
     public int effectiveSlimeOrMagmaSize() {
         if (size == null || size < 1) {
