@@ -72,7 +72,7 @@ public final class DisguiseSounds {
             return;
         }
         Map<UUID, SoundAnchor> next = new HashMap<>(soundAnchors);
-        next.put(entity.getUniqueId(), DisguiseSounds.soundAnchorOf(entity, disguise));
+        next.put(entity.getUniqueId(), soundAnchorOf(entity, disguise));
         soundAnchors = next;
     }
 
@@ -178,7 +178,7 @@ public final class DisguiseSounds {
                 }
                 continue;
             }
-            next.put(e.getKey(), DisguiseSounds.soundAnchorOf(entity, e.getValue().type()));
+            next.put(e.getKey(), soundAnchorOf(entity, e.getValue().type()));
         }
         soundAnchors = next;
     }

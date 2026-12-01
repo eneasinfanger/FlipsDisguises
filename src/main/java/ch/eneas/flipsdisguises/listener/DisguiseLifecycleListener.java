@@ -5,7 +5,7 @@ import ch.eneas.flips.loader.api.Inject;
 import ch.eneas.flips.loader.api.Injectable;
 import ch.eneas.flipsdisguises.command.CommandRateLimiter;
 import ch.eneas.flipsdisguises.disguise.application.DisguiseService;
-import ch.eneas.flipsdisguises.disguise.port.MobDisguisePort;
+import ch.eneas.flipsdisguises.disguise.port.DisguiseRenderPort;
 import ch.eneas.flipsdisguises.compat.OptionalEvents;
 import ch.eneas.flipsdisguises.plugin.SyncTaskRunner;
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
@@ -34,7 +34,7 @@ public final class DisguiseLifecycleListener implements Listener {
     private final PluginMain plugin;
     private final SyncTaskRunner syncTasks;
     private final DisguiseService disguiseService;
-    private final MobDisguisePort mobDisguise;
+    private final DisguiseRenderPort mobDisguise;
     private final CommandRateLimiter rateLimiter;
 
     @Inject
@@ -42,7 +42,7 @@ public final class DisguiseLifecycleListener implements Listener {
         PluginMain plugin,
         SyncTaskRunner syncTasks,
         DisguiseService disguiseService,
-        MobDisguisePort mobDisguise,
+        DisguiseRenderPort mobDisguise,
         CommandRateLimiter rateLimiter
     ) {
         this.plugin = plugin;

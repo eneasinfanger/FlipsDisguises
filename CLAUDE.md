@@ -41,9 +41,9 @@ ch.eneas.flipsdisguises/
   disguise/
     application/    — DisguiseService: the orchestrator; DisguiseResult: sealed ok/failure result
     domain/         — framework-free models: MobDisguiseOptions, PlayerLookBackup, SkinSnapshot, SkinProperty
-    port/           — interfaces the application layer depends on: MobDisguisePort, PlayerAppearancePort, SkinCatalog
+    port/           — interfaces the application layer depends on: DisguiseRenderPort, PlayerAppearancePort, SkinCatalog
     adapter/paper/  — Paper implementations of ports (PaperPlayerAppearance, PaperSkinCatalog w/ Caffeine cache)
-    adapter/packet/ — PacketEvents-based implementation of MobDisguisePort (PacketMobDisguisePort) plus
+    adapter/packet/ — PacketEvents-based implementation of DisguiseRenderPort (PacketDisguiseRenderPort) plus
                       entity-type mapping, synthetic metadata, and packet tracing helpers
     meta/           — small shared enums/annotations describing disguise argument types
   listener/         — Bukkit event listeners (join/quit lifecycle)
@@ -66,7 +66,7 @@ One jar runs on every server from 1.20.5 up. It is compiled against `paper-api` 
   `ServerVersions.atLeast(...)`.
 - **Event that only exists on newer servers:** don't write an `@EventHandler` for it (a missing event class breaks the
   whole listener). Register it by name through `OptionalEvents.register(...)` and give older servers a fallback
-  (see `PacketMobDisguisePort.registerVersionDependentEvents`).
+  (see `PacketDisguiseRenderPort.registerVersionDependentEvents`).
 - **Metadata:** mob indices are the same on every supported version; only the player ("avatar") indices moved, at
   1.21.9, and are looked up through `avatarMainHandIndex()` / `avatarSkinPartsIndex()`. Before writing a data type that
   only newer *clients* know, go through `addIfWritable` (an unknown type is written as id -1 and disconnects the client).
@@ -110,7 +110,7 @@ All commands are built with CommandAPI's fluent `CommandAPICommand` builder (see
 
 ### Mob disguise mechanism (packet rewriting)
 
-`PacketMobDisguisePort` is the most complex adapter: the server-side entity stays a real `Player` (so damage,
+`PacketDisguiseRenderPort` is the most complex adapter: the server-side entity stays a real `Player` (so damage,
 knockback, and collision all work normally), but outgoing packets are rewritten per-observer so the player
 appears as a mob:
 
@@ -128,7 +128,7 @@ appears as a mob:
   metadata indices are never sent under a mob's metadata schema (mismatches here cause client disconnects).
 - Respawn, world change, and new-observer joins require re-syncing entity ids and resending
   spawn/metadata/equipment packets — see `syncNewObserver`, `detachDisconnected`, and the respawn/world-change
-  listeners in `PacketMobDisguisePort`.
+  listeners in `PacketDisguiseRenderPort`.
 
 ### Player (skin) disguise
 

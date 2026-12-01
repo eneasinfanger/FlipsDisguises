@@ -1,7 +1,7 @@
 package ch.eneas.flipsdisguises.disguise.application;
 
 import ch.eneas.flipsdisguises.disguise.port.DisguiseStore;
-import ch.eneas.flipsdisguises.disguise.port.MobDisguisePort;
+import ch.eneas.flipsdisguises.disguise.port.DisguiseRenderPort;
 import ch.eneas.flipsdisguises.disguise.port.PlayerAppearancePort;
 import ch.eneas.flipsdisguises.disguise.port.SkinCatalog;
 import ch.eneas.flipsdisguises.plugin.SyncTaskRunner;
@@ -43,7 +43,7 @@ class DisguiseServiceTest {
     @Mock
     private PlayerAppearancePort appearance;
     @Mock
-    private MobDisguisePort mobDisguise;
+    private DisguiseRenderPort mobDisguise;
     @Mock
     private DisguiseStore store;
     @Mock

@@ -236,7 +236,7 @@ public final class SelfDecoyManager {
      * is shown. Without this, any genuine metadata update (sneak, fire, sprint) would clear the flag again.
      */
     static void forceSelfInvisible(WrapperPlayServerEntityMetadata w) {
-        SelfDecoyManager.forceSelfInvisible(w.getEntityMetadata());
+        forceSelfInvisible(w.getEntityMetadata());
     }
 
     static void forceSelfInvisible(List<EntityData<?>> data) {

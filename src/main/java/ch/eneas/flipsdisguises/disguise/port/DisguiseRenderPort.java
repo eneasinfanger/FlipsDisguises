@@ -11,7 +11,7 @@ import org.bukkit.entity.Player;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface MobDisguisePort {
+public interface DisguiseRenderPort {
 
     /** Whether {@code type} can be shown as a mob disguise (living, mapped on the wire, not blocklisted). */
     boolean supportsMobType(EntityType type);

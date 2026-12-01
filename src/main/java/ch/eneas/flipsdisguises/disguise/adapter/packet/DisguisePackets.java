@@ -47,7 +47,7 @@ public final class DisguisePackets {
         MobDisguiseOptions opts = options == null ? MobDisguiseOptions.DEFAULT : options;
         com.github.retrooper.packetevents.protocol.entity.type.EntityType peType =
             MobDisguiseEntityMapping.toPacketEntityType(bukkitMob);
-        int spawnObjectData = DisguisePackets.spawnObjectDataField(bukkitMob, opts);
+        int spawnObjectData = spawnObjectDataField(bukkitMob, opts);
         WrapperPlayServerSpawnEntity se = new WrapperPlayServerSpawnEntity(
             entityId,
             Optional.of(uuid),

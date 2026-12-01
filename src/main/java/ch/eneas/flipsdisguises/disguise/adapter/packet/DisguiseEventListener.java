@@ -38,7 +38,7 @@ public final class DisguiseEventListener implements Listener {
     private final DisguiseSounds sounds;
     private final AttackAnimations attacks;
     private final SkinDisguiseAppearance appearance;
-    private final PacketMobDisguisePort port;
+    private final PacketDisguiseRenderPort port;
 
     @Inject
     public DisguiseEventListener(
@@ -51,7 +51,7 @@ public final class DisguiseEventListener implements Listener {
         DisguiseSounds sounds,
         AttackAnimations attacks,
         SkinDisguiseAppearance appearance,
-        PacketMobDisguisePort port
+        PacketDisguiseRenderPort port
     ) {
         this.plugin = plugin;
         this.syncTasks = syncTasks;

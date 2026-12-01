@@ -4,7 +4,7 @@ import ch.eneas.flips.loader.api.Inject;
 import ch.eneas.flips.loader.api.Injectable;
 import ch.eneas.flipsdisguises.disguise.domain.*;
 import ch.eneas.flipsdisguises.disguise.port.DisguiseStore;
-import ch.eneas.flipsdisguises.disguise.port.MobDisguisePort;
+import ch.eneas.flipsdisguises.disguise.port.DisguiseRenderPort;
 import ch.eneas.flipsdisguises.disguise.port.PlayerAppearancePort;
 import ch.eneas.flipsdisguises.disguise.port.SkinCatalog;
 import ch.eneas.flipsdisguises.plugin.SyncTaskRunner;
@@ -29,7 +29,7 @@ public final class DisguiseService {
     private final SyncTaskRunner syncTasks;
     private final SkinCatalog skins;
     private final PlayerAppearancePort appearance;
-    private final MobDisguisePort mobDisguise;
+    private final DisguiseRenderPort mobDisguise;
     private final DisguiseStore store;
     /** Per player: the look to restore on undisguise, and the disguise currently applied (null while switching). */
     private final Map<UUID, PlayerSession> sessions = new ConcurrentHashMap<>();
@@ -39,7 +39,7 @@ public final class DisguiseService {
         SyncTaskRunner syncTasks,
         SkinCatalog skins,
         PlayerAppearancePort appearance,
-        MobDisguisePort mobDisguise,
+        DisguiseRenderPort mobDisguise,
         DisguiseStore store
     ) {
         this.syncTasks = syncTasks;
@@ -51,7 +51,7 @@ public final class DisguiseService {
 
     /**
      * The skin or mob disguise currently applied to this entity, if any. For players it is the in-memory active
-     * disguise; for any other entity it is the mob model attached by the {@link MobDisguisePort}.
+     * disguise; for any other entity it is the mob model attached by the {@link DisguiseRenderPort}.
      */
     public Optional<StoredDisguise> activeDisguise(LivingEntity target) {
         if (target instanceof Player) {

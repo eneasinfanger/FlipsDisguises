@@ -9,7 +9,7 @@ import ch.eneas.flipsdisguises.disguise.domain.MobDisguiseOptions;
 import ch.eneas.flipsdisguises.disguise.domain.PlayerDisguiseOptions;
 import ch.eneas.flipsdisguises.disguise.domain.SkinSnapshot;
 import ch.eneas.flipsdisguises.disguise.domain.StoredDisguise;
-import ch.eneas.flipsdisguises.disguise.port.MobDisguisePort;
+import ch.eneas.flipsdisguises.disguise.port.DisguiseRenderPort;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListener;
 import com.github.retrooper.packetevents.event.PacketListenerCommon;
@@ -32,9 +32,9 @@ import java.util.UUID;
  * packet listener facade, while the collaborators do the packet work.
  */
 @Injectable
-public final class PacketMobDisguisePort implements MobDisguisePort, PacketListener {
+public final class PacketDisguiseRenderPort implements DisguiseRenderPort, PacketListener {
 
-    private static final Logger LOG = LoggerFactory.getLogger(PacketMobDisguisePort.class);
+    private static final Logger LOG = LoggerFactory.getLogger(PacketDisguiseRenderPort.class);
 
     private final PluginMain plugin;
     private final SyncTaskRunner syncTasks;
@@ -49,7 +49,7 @@ public final class PacketMobDisguisePort implements MobDisguisePort, PacketListe
     private volatile PacketListenerCommon packetHandle;
 
     @Inject
-    public PacketMobDisguisePort(
+    public PacketDisguiseRenderPort(
         PluginMain plugin,
         SyncTaskRunner syncTasks,
         DisguiseRegistry registry,

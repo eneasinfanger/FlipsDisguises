@@ -7,19 +7,19 @@ import ch.eneas.flipsdisguises.disguise.adapter.packet.DisguiseEventListener;
 import ch.eneas.flipsdisguises.disguise.adapter.packet.DisguiseSounds;
 import ch.eneas.flipsdisguises.disguise.adapter.packet.EquipmentTracker;
 import ch.eneas.flipsdisguises.disguise.adapter.packet.MobDisguiseEntityMapping;
-import ch.eneas.flipsdisguises.disguise.adapter.packet.PacketMobDisguisePort;
+import ch.eneas.flipsdisguises.disguise.adapter.packet.PacketDisguiseRenderPort;
 
 @Injectable
 public final class PacketEventsMobHookService implements Service {
 
-    private final PacketMobDisguisePort mobDisguise;
+    private final PacketDisguiseRenderPort mobDisguise;
     private final DisguiseEventListener eventListener;
     private final DisguiseSounds sounds;
     private final EquipmentTracker equipment;
 
     @Inject
     public PacketEventsMobHookService(
-        PacketMobDisguisePort mobDisguise,
+        PacketDisguiseRenderPort mobDisguise,
         DisguiseEventListener eventListener,
         DisguiseSounds sounds,
         EquipmentTracker equipment

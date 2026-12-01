@@ -116,12 +116,12 @@ public final class EquipmentTracker {
                 m.put(s, ItemStack.EMPTY);
             }
         } else {
-            m.put(EquipmentSlot.MAIN_HAND, EquipmentTracker.peItem(mainHandBukkitStack(subject, be)));
-            m.put(EquipmentSlot.OFF_HAND, EquipmentTracker.peItem(be.getItemInOffHand()));
-            m.put(EquipmentSlot.BOOTS, EquipmentTracker.peItem(be.getBoots()));
-            m.put(EquipmentSlot.LEGGINGS, EquipmentTracker.peItem(be.getLeggings()));
-            m.put(EquipmentSlot.CHEST_PLATE, EquipmentTracker.peItem(be.getChestplate()));
-            m.put(EquipmentSlot.HELMET, EquipmentTracker.peItem(be.getHelmet()));
+            m.put(EquipmentSlot.MAIN_HAND, peItem(mainHandBukkitStack(subject, be)));
+            m.put(EquipmentSlot.OFF_HAND, peItem(be.getItemInOffHand()));
+            m.put(EquipmentSlot.BOOTS, peItem(be.getBoots()));
+            m.put(EquipmentSlot.LEGGINGS, peItem(be.getLeggings()));
+            m.put(EquipmentSlot.CHEST_PLATE, peItem(be.getChestplate()));
+            m.put(EquipmentSlot.HELMET, peItem(be.getHelmet()));
         }
         return m;
     }

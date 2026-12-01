@@ -3,25 +3,27 @@ package ch.eneas.flipsdisguises.disguise.adapter.packet;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnLivingEntity;
 
+import java.util.function.Consumer;
+
 /** Mirrors the ender dragon's reversed yaw/pitch/head conventions so a disguised entity faces the right way. */
 final class DragonAngles {
 
-    DragonAngles() {
+    private DragonAngles() {
     }
 
     static void fixEnderDragonSpawnAngles(WrapperPlayServerSpawnEntity w) {
-        DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
-        w.setHeadYaw(DragonAngles.wrapDegrees180(w.getHeadYaw() + 180f));
+        fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
+        w.setHeadYaw(wrapDegrees180(w.getHeadYaw() + 180f));
     }
 
     static void fixEnderDragonLivingSpawnAngles(WrapperPlayServerSpawnLivingEntity w) {
-        DragonAngles.fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
-        w.setHeadPitch(DragonAngles.wrapDegrees180(w.getHeadPitch() + 180f));
+        fixEnderDragonYawPitch(w.getYaw(), w.getPitch(), w::setYaw, w::setPitch);
+        w.setHeadPitch(wrapDegrees180(w.getHeadPitch() + 180f));
     }
 
-    static void fixEnderDragonYawPitch(float yaw, float pitch, java.util.function.Consumer<Float> setYaw, java.util.function.Consumer<Float> setPitch) {
-        setYaw.accept(DragonAngles.wrapDegrees180(yaw + 180f));
-        setPitch.accept(DragonAngles.clampPitch(-pitch));
+    static void fixEnderDragonYawPitch(float yaw, float pitch, Consumer<Float> setYaw, Consumer<Float> setPitch) {
+        setYaw.accept(wrapDegrees180(yaw + 180f));
+        setPitch.accept(clampPitch(-pitch));
     }
 
     static float wrapDegrees180(float deg) {

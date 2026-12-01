@@ -42,6 +42,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSp
 import net.kyori.adventure.text.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
@@ -822,7 +823,7 @@ public final class OutboundPacketRewriter {
         if (subjectUuid == null) {
             return null;
         }
-        for (org.bukkit.World w : plugin.getServer().getWorlds()) {
+        for (World w : plugin.getServer().getWorlds()) {
             Entity e = w.getEntity(subjectUuid);
             if (e instanceof LivingEntity le) {
                 return le;

@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** Attack animations and sounds of a disguised player's mob, which the client does not derive from the swing. */
@@ -115,7 +116,7 @@ public final class AttackAnimations {
      * Disguise mobs animated by {@link #ATTACK_ANIMATION_STATUS} instead of the arm-swing animation, which the server
      * sends when the real player swings. Without the extra status packet their attack animation never plays.
      */
-    private static final java.util.Set<EntityType> ATTACK_STATUS_MOBS = java.util.EnumSet.of(
+    private static final Set<EntityType> ATTACK_STATUS_MOBS = EnumSet.of(
         EntityType.IRON_GOLEM,
         EntityType.RAVAGER,
         EntityType.HOGLIN,
