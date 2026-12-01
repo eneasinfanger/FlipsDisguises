@@ -5,7 +5,6 @@ import ch.eneas.flips.loader.api.Injectable;
 import ch.eneas.flips.loader.api.Service;
 import ch.eneas.flipsdisguises.disguise.adapter.packet.MobDisguiseEntityMapping;
 import ch.eneas.flipsdisguises.disguise.adapter.packet.PacketMobDisguisePort;
-import org.bukkit.plugin.java.JavaPlugin;
 
 @Injectable
 public final class PacketEventsMobHookService implements Service {
@@ -18,13 +17,13 @@ public final class PacketEventsMobHookService implements Service {
     }
 
     @Override
-    public void startup(JavaPlugin myPlugin) {
+    public void startup() {
         mobDisguise.registerPacketListener();
         MobDisguiseEntityMapping.supportedCount();
     }
 
     @Override
-    public void shutdown(JavaPlugin myPlugin) {
+    public void shutdown() {
         mobDisguise.unregisterPacketListener();
     }
 }

@@ -43,7 +43,7 @@ public final class DisguiseCommands implements CommandRegister {
     }
 
     @Override
-    public Collection<? extends ExecutableCommand<?, CommandSender>> registerAll() {
+    public Collection<? extends ExecutableCommand<?, CommandSender>> commands() {
         if (!commandsEnabled()) {
             return List.of();
         }

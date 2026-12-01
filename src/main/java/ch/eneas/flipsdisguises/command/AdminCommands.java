@@ -25,7 +25,7 @@ public final class AdminCommands implements CommandRegister {
     }
 
     @Override
-    public Collection<? extends ExecutableCommand<?, CommandSender>> registerAll() {
+    public Collection<? extends ExecutableCommand<?, CommandSender>> commands() {
         return List.of(new CommandAPICommand("flipsdisguises")
             .withAliases("fd")
             .withPermission("flipsdisguises.admin")
