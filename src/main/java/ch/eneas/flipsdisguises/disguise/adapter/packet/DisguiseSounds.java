@@ -14,7 +14,9 @@ import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -82,9 +84,9 @@ public final class DisguiseSounds {
     }
 
     /**
-     * Replaces entity-bound sounds (ambient, hurt, death) of a disguised entity with the disguise mob's
-     * counterpart: {@code entity.<type>.<suffix>} where suffix is ambient/hurt/death based on the original sound.
-     * Sounds from the real subject's sounds (e.g. player hurt) are played as the mob's.
+     * Replaces the entity sounds of a disguised entity with the disguise mob's counterpart: the same
+     * {@code entity.<mob>.<rest>} if it exists, else a role fallback (see {@link #fallbacksFor}).
+     * Sounds from the real subject (e.g. player hurt) are played as the mob's.
      */
     Sound mapDisguiseSound(Sound original, EntityType bukkitMob) {
         return mapDisguiseSound(original, bukkitMob, null);
@@ -104,23 +106,48 @@ public final class DisguiseSounds {
         if (requiredPrefix != null && !name.startsWith(requiredPrefix + ".")) {
             return null;
         }
-        String last = name.substring(name.lastIndexOf('.') + 1);
-        String suffix = null;
-        if (last.startsWith("hurt")) {
-            suffix = "hurt";
-        } else if (last.equals("death")) {
-            suffix = "death";
-        } else if (last.equals("ambient") || last.equals("say") || last.equals("idle")) {
-            suffix = "ambient";
-        }
-        if (suffix == null) {
+        // entity.<type>.<rest>; <rest> may itself contain dots (entity.player.attack.strong)
+        int restStart = name.indexOf('.', "entity.".length());
+        if (restStart < 0) {
             return null;
         }
-        String mappedKey = "entity." + bukkitMob.getKey().getKey() + "." + suffix;
-        if (mappedKey.equals(name) || !soundExists(mappedKey)) {
-            return null;
+        String type = name.substring("entity.".length(), restStart);
+        String rest = name.substring(restStart + 1);
+        String mobPrefix = "entity." + bukkitMob.getKey().getKey() + ".";
+        List<String> candidates = new ArrayList<>();
+        // 1. The same sound on the disguise mob
+        if (!type.equals("generic")) {
+            candidates.add(rest);
         }
-        return new StaticSound(new ResourceLocation("minecraft", mappedKey), null);
+        // 2. The role the sound plays, for mobs that lack the exact one
+        candidates.addAll(fallbacksFor(rest));
+        for (String candidate : candidates) {
+            String mappedKey = mobPrefix + candidate;
+            if (mappedKey.equals(name)) {
+                return null;
+            }
+            if (soundExists(mappedKey)) {
+                return new StaticSound(new ResourceLocation("minecraft", mappedKey), null);
+            }
+        }
+        return null;
+    }
+
+    /** Role based fallbacks, tried in order; sounds with no recognised role are only mapped by exact match. */
+    static List<String> fallbacksFor(String rest) {
+        if (rest.startsWith("hurt")) {
+            return List.of("hurt");
+        }
+        if (rest.equals("death")) {
+            return List.of("death");
+        }
+        if (rest.equals("ambient") || rest.equals("say") || rest.equals("idle")) {
+            return List.of("ambient");
+        }
+        if (rest.startsWith("attack")) {
+            return List.of("attack", "hurt", "ambient");
+        }
+        return List.of();
     }
 
     boolean soundExists(String key) {
