@@ -103,7 +103,9 @@ public final class DisguiseSounds {
         if (!name.startsWith("entity.")) {
             return null;
         }
-        if (requiredPrefix != null && !name.startsWith(requiredPrefix + ".")) {
+        // Sound variants use a suffixed id (entity.cow_moody.hurt), so accept entity.<type>_<variant>. too
+        if (requiredPrefix != null && !name.startsWith(requiredPrefix + ".")
+            && !(name.startsWith(requiredPrefix + "_") && name.indexOf('.', requiredPrefix.length()) > 0)) {
             return null;
         }
         // entity.<type>.<rest>; <rest> may itself contain dots (entity.player.attack.strong)
